@@ -1,3 +1,254 @@
 from django.shortcuts import render
+from drf_spectacular.utils import extend_schema
 
 # Create your views here.
+
+from rest_framework import status
+from rest_framework.response import Response
+from rest_framework.views import APIView
+from django.core.paginator import Paginator
+
+from .serializers import CustomerSerializer, SupplierSerializer
+from .services import CustomerService, SupplierService
+
+
+# =========================
+# Customer APIs
+# =========================
+
+
+class CustomerListCreateAPIView(APIView):
+
+    @extend_schema(
+        responses=CustomerSerializer(many=True))
+
+    def get(self, request):
+        search = request.query_params.get("search")
+
+        page = int(request.query_params.get("page", 1))
+        page_size = int(request.query_params.get("page_size", 10))
+
+        customers = CustomerService.get_all_customers(search)
+
+        paginator = Paginator(customers, page_size)
+        page_obj = paginator.get_page(page)
+
+        serializer = CustomerSerializer(page_obj.object_list, many=True)
+
+        return Response({
+            "count": paginator.count,
+            "total_pages": paginator.num_pages,
+            "current_page": page_obj.number,
+            "next_page": page_obj.next_page_number() if page_obj.has_next() else None,
+            "previous_page": page_obj.previous_page_number() if page_obj.has_previous() else None,
+            "results": serializer.data
+        })
+        
+    @extend_schema(
+        request=CustomerSerializer,
+        responses={201: CustomerSerializer}
+    )
+
+    def post(self, request):
+        serializer = CustomerSerializer(data=request.data)
+
+        if serializer.is_valid():
+            customer = CustomerService.create_customer(serializer.validated_data)
+            return Response(
+                CustomerSerializer(customer).data,
+                status=status.HTTP_201_CREATED
+            )
+
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+class CustomerDetailAPIView(APIView):
+    @extend_schema(
+        responses=CustomerSerializer
+    )
+
+    def get(self, request, pk):
+
+        customer = CustomerService.get_customer(pk)
+
+        if not customer:
+            return Response(
+                {"message": "Customer not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        serializer = CustomerSerializer(customer)
+        return Response(serializer.data)
+    @extend_schema(
+        request=CustomerSerializer,
+        responses=CustomerSerializer
+    )
+
+    def put(self, request, pk):
+
+        customer = CustomerService.get_customer(pk)
+
+        if not customer:
+            return Response(
+                {"message": "Customer not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        serializer = CustomerSerializer(
+            customer,
+            data=request.data
+        )
+
+        if serializer.is_valid():
+            customer = CustomerService.update_customer(
+                customer,
+                serializer.validated_data
+            )
+
+            return Response(CustomerSerializer(customer).data)
+
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    @extend_schema(
+        responses={
+            204: None,
+            404: None
+        }
+    )
+
+    def delete(self, request, pk):
+
+        customer = CustomerService.get_customer(pk)
+
+        if not customer:
+            return Response(
+                {"message": "Customer not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        CustomerService.delete_customer(customer)
+
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+# =========================
+# Supplier APIs
+# =========================
+
+class SupplierListCreateAPIView(APIView):
+    @extend_schema(
+        responses=SupplierSerializer(many=True))
+
+    def get(self, request):
+
+        search = request.query_params.get("search")
+
+        page = int(request.query_params.get("page", 1))
+        page_size = int(request.query_params.get("page_size", 10))
+
+        suppliers = SupplierService.get_all_suppliers(search)
+
+        paginator = Paginator(suppliers, page_size)
+        page_obj = paginator.get_page(page)
+
+        serializer = SupplierSerializer(page_obj.object_list, many=True)
+
+        return Response({
+            "count": paginator.count,
+            "total_pages": paginator.num_pages,
+            "current_page": page_obj.number,
+            "next_page": page_obj.next_page_number() if page_obj.has_next() else None,
+            "previous_page": page_obj.previous_page_number() if page_obj.has_previous() else None,
+            "results": serializer.data
+        })
+    @extend_schema(
+        request=SupplierSerializer,
+        responses={201: SupplierSerializer}
+    )
+    def post(self, request):
+        serializer = SupplierSerializer(data=request.data)
+
+        if serializer.is_valid():
+            supplier = SupplierService.create_supplier(serializer.validated_data)
+
+            return Response(
+                SupplierSerializer(supplier).data,
+                status=status.HTTP_201_CREATED
+            )
+
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+class SupplierDetailAPIView(APIView):
+    @extend_schema(
+        responses=SupplierSerializer
+    )
+
+    def get(self, request, pk):
+
+        supplier = SupplierService.get_supplier(pk)
+
+        if not supplier:
+            return Response(
+                {"message": "Supplier not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        serializer = SupplierSerializer(supplier)
+        return Response(serializer.data)
+
+    @extend_schema(
+        request=SupplierSerializer,
+        responses=SupplierSerializer
+    )
+
+    def put(self, request, pk):
+
+        supplier = SupplierService.get_supplier(pk)
+
+        if not supplier:
+            return Response(
+                {"message": "Supplier not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        serializer = SupplierSerializer(
+            supplier,
+            data=request.data
+        )
+
+        if serializer.is_valid():
+
+            supplier = SupplierService.update_supplier(
+                supplier,
+                serializer.validated_data
+            )
+
+            return Response(
+                SupplierSerializer(supplier).data
+            )
+
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+    @extend_schema(
+        responses={
+            204: None,
+            404: None
+        }
+    )
+
+    def delete(self, request, pk):
+
+        supplier = SupplierService.get_supplier(pk)
+
+        if not supplier:
+            return Response(
+                {"message": "Supplier not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        SupplierService.delete_supplier(supplier)
+
+        return Response(
+            {"message": "Supplier deleted successfully."},
+            status=status.HTTP_204_NO_CONTENT
+        )
