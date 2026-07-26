@@ -31,6 +31,9 @@ urlpatterns = [
     # Purchases
     path("api/", include("purchases.urls")),
 
+    # Sales
+    path("api/", include("sales.urls")),
+
     # Catalog
     path("api/catalog/", include("catalog.urls")),
 

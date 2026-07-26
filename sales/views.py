@@ -1,3 +1,322 @@
-from django.shortcuts import render
+from django.core.paginator import Paginator
 
-# Create your views here.
+from django.http import FileResponse
+from rest_framework import status
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from drf_spectacular.utils import extend_schema
+
+from .serializers import (
+    InvoiceSerializer,
+    InvoiceItemSerializer
+)
+
+from .services import (
+    InvoiceService,
+    InvoiceItemService
+)
+
+
+# =========================
+# Invoice APIs
+# =========================
+
+class InvoiceListCreateAPIView(APIView):
+
+    def get(self, request):
+
+        search = request.query_params.get("search")
+
+        page = int(request.query_params.get("page", 1))
+        page_size = int(request.query_params.get("page_size", 10))
+
+        invoices = InvoiceService.get_all_invoices(search)
+
+        paginator = Paginator(invoices, page_size)
+        page_obj = paginator.get_page(page)
+
+        serializer = InvoiceSerializer(
+            page_obj.object_list,
+            many=True
+        )
+
+        return Response({
+            "count": paginator.count,
+            "total_pages": paginator.num_pages,
+            "current_page": page_obj.number,
+            "next_page": page_obj.next_page_number()
+            if page_obj.has_next() else None,
+            "previous_page": page_obj.previous_page_number()
+            if page_obj.has_previous() else None,
+            "results": serializer.data
+        })
+
+    @extend_schema(
+        request=InvoiceSerializer,
+        responses=InvoiceSerializer
+    )
+    def post(self, request):
+
+        serializer = InvoiceSerializer(
+            data=request.data
+        )
+
+        if serializer.is_valid():
+
+            invoice = InvoiceService.create_invoice(
+                serializer.validated_data
+            )
+
+            return Response(
+                InvoiceSerializer(invoice).data,
+                status=status.HTTP_201_CREATED
+            )
+
+        return Response(
+            serializer.errors,
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+
+class InvoiceDetailAPIView(APIView):
+
+    def get(self, request, pk):
+
+        invoice = InvoiceService.get_invoice(pk)
+
+        if not invoice:
+            return Response(
+                {"message": "Invoice not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        serializer = InvoiceSerializer(invoice)
+
+        return Response(serializer.data)
+
+    @extend_schema(
+        request=InvoiceSerializer,
+        responses=InvoiceSerializer
+    )
+    def put(self, request, pk):
+
+        invoice = InvoiceService.get_invoice(pk)
+
+        if not invoice:
+            return Response(
+                {"message": "Invoice not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        serializer = InvoiceSerializer(
+            invoice,
+            data=request.data
+        )
+
+        if serializer.is_valid():
+
+            invoice = InvoiceService.update_invoice(
+                invoice,
+                serializer.validated_data
+            )
+
+            return Response(
+                InvoiceSerializer(invoice).data
+            )
+
+        return Response(
+            serializer.errors,
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    def delete(self, request, pk):
+
+        invoice = InvoiceService.get_invoice(pk)
+
+        if not invoice:
+            return Response(
+                {"message": "Invoice not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        InvoiceService.delete_invoice(invoice)
+
+        return Response(
+            {"message": "Invoice deleted successfully."},
+            status=status.HTTP_204_NO_CONTENT
+        )
+
+# =========================
+# Invoice PDF APIs
+# =========================
+class InvoicePDFAPIView(APIView):
+
+    def get(self, request, pk):
+
+        invoice = InvoiceService.get_invoice(pk)
+
+        if not invoice:
+            return Response(
+                {"message": "Invoice not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        pdf = InvoiceService.generate_invoice_pdf(invoice)
+
+        return FileResponse(
+            pdf,
+            as_attachment=True,
+            filename=f"Invoice_{invoice.invoice_number}.pdf"
+        )
+
+
+# =========================
+# Invoice Item APIs
+# =========================
+
+class InvoiceItemListCreateAPIView(APIView):
+
+    def get(self, request):
+
+        invoice_id = request.query_params.get("invoice_id")
+
+        page = int(request.query_params.get("page", 1))
+        page_size = int(request.query_params.get("page_size", 10))
+
+        items = InvoiceItemService.get_all_invoice_items(
+            invoice_id
+        )
+
+        paginator = Paginator(items, page_size)
+        page_obj = paginator.get_page(page)
+
+        serializer = InvoiceItemSerializer(
+            page_obj.object_list,
+            many=True
+        )
+
+        return Response({
+            "count": paginator.count,
+            "total_pages": paginator.num_pages,
+            "current_page": page_obj.number,
+            "next_page": page_obj.next_page_number()
+            if page_obj.has_next() else None,
+            "previous_page": page_obj.previous_page_number()
+            if page_obj.has_previous() else None,
+            "results": serializer.data
+        })
+
+    @extend_schema(
+        request=InvoiceItemSerializer,
+        responses=InvoiceItemSerializer
+    )
+    def post(self, request):
+
+        serializer = InvoiceItemSerializer(
+            data=request.data
+        )
+
+        if serializer.is_valid():
+
+            try:
+
+                item = InvoiceItemService.create_invoice_item(
+                    serializer.validated_data
+                )
+
+                return Response(
+                    InvoiceItemSerializer(item).data,
+                    status=status.HTTP_201_CREATED
+                )
+
+            except ValueError as e:
+
+                return Response(
+                    {"message": str(e)},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+        return Response(
+            serializer.errors,
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+
+
+class InvoiceItemDetailAPIView(APIView):
+
+    def get(self, request, pk):
+
+        item = InvoiceItemService.get_invoice_item(pk)
+
+        if not item:
+            return Response(
+                {"message": "Invoice item not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        serializer = InvoiceItemSerializer(item)
+
+        return Response(serializer.data)
+
+    @extend_schema(
+        request=InvoiceItemSerializer,
+        responses=InvoiceItemSerializer
+    )
+    def put(self, request, pk):
+
+        item = InvoiceItemService.get_invoice_item(pk)
+
+        if not item:
+            return Response(
+                {"message": "Invoice item not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        serializer = InvoiceItemSerializer(
+            item,
+            data=request.data
+        )
+
+        if serializer.is_valid():
+
+            try:
+
+                item = InvoiceItemService.update_invoice_item(
+                    item,
+                    serializer.validated_data
+            )
+
+                return Response(
+                    InvoiceItemSerializer(item).data
+                )
+
+            except ValueError as e:
+
+                return Response(
+                    {"message": str(e)},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+        return Response(
+            serializer.errors,
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    def delete(self, request, pk):
+
+        item = InvoiceItemService.get_invoice_item(pk)
+
+        if not item:
+            return Response(
+                {"message": "Invoice item not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        InvoiceItemService.delete_invoice_item(item)
+
+        return Response(
+            {"message": "Invoice item deleted successfully."},
+            status=status.HTTP_204_NO_CONTENT
+        )
