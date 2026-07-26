@@ -28,6 +28,9 @@ urlpatterns = [
     # Partners
     path("api/", include("partners.urls")),
 
+    # Purchases
+    path("api/", include("purchases.urls")),
+
     # Catalog
     path("api/catalog/", include("catalog.urls")),
 
