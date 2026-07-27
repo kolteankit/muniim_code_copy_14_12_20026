@@ -1,3 +1,276 @@
-from django.shortcuts import render
+#from django.shortcuts import render
+from django.core.paginator import Paginator
+
+from rest_framework import status
+from rest_framework.response import Response
+from rest_framework.views import APIView
+from drf_spectacular.utils import extend_schema
+
+from .serializers import (
+    PurchaseSerializer,
+    PurchaseItemSerializer,
+)
+
+from .services import (
+    PurchaseService,
+    PurchaseItemService,
+)
 
 # Create your views here.
+
+
+class PurchaseListCreateAPIView(APIView):
+
+    def get(self, request):
+
+        search = request.query_params.get("search")
+
+        page = int(request.query_params.get("page", 1))
+        page_size = int(request.query_params.get("page_size", 10))
+
+        purchases = PurchaseService.get_all_purchases(search)
+
+        paginator = Paginator(purchases, page_size)
+        page_obj = paginator.get_page(page)
+
+        serializer = PurchaseSerializer(
+            page_obj.object_list,
+            many=True
+        )
+
+        return Response({
+            "count": paginator.count,
+            "total_pages": paginator.num_pages,
+            "current_page": page_obj.number,
+            "next_page": page_obj.next_page_number()
+            if page_obj.has_next() else None,
+            "previous_page": page_obj.previous_page_number()
+            if page_obj.has_previous() else None,
+            "results": serializer.data
+        })
+
+    @extend_schema(
+    request=PurchaseSerializer,
+    responses=PurchaseSerializer,
+)
+
+    def post(self, request):
+
+        serializer = PurchaseSerializer(
+            data=request.data
+        )
+
+        if serializer.is_valid():
+
+            purchase = PurchaseService.create_purchase(
+                serializer.validated_data
+            )
+
+            return Response(
+                PurchaseSerializer(purchase).data,
+                status=status.HTTP_201_CREATED
+            )
+
+        return Response(
+            serializer.errors,
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+
+class PurchaseDetailAPIView(APIView):
+
+    def get(self, request, pk):
+
+        purchase = PurchaseService.get_purchase(pk)
+
+        if not purchase:
+            return Response(
+                {"message": "Purchase not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        serializer = PurchaseSerializer(purchase)
+        return Response(serializer.data)
+
+    @extend_schema(
+    request=PurchaseSerializer,
+    responses=PurchaseSerializer,
+)
+
+    def put(self, request, pk):
+
+        purchase = PurchaseService.get_purchase(pk)
+
+        if not purchase:
+            return Response(
+                {"message": "Purchase not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        serializer = PurchaseSerializer(
+            purchase,
+            data=request.data
+        )
+
+        if serializer.is_valid():
+
+            purchase = PurchaseService.update_purchase(
+                purchase,
+                serializer.validated_data
+            )
+
+            return Response(
+                PurchaseSerializer(purchase).data
+            )
+
+        return Response(
+            serializer.errors,
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    def delete(self, request, pk):
+
+        purchase = PurchaseService.get_purchase(pk)
+
+        if not purchase:
+            return Response(
+                {"message": "Purchase not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        PurchaseService.delete_purchase(purchase)
+
+        return Response(
+            {"message": "Purchase deleted successfully."},
+            status=status.HTTP_204_NO_CONTENT
+        )
+
+
+class PurchaseItemListCreateAPIView(APIView):
+
+    def get(self, request):
+
+        purchase_id = request.query_params.get("purchase_id")
+
+        page = int(request.query_params.get("page", 1))
+        page_size = int(request.query_params.get("page_size", 10))
+
+        items = PurchaseItemService.get_all_purchase_items(
+            purchase_id
+        )
+
+        paginator = Paginator(items, page_size)
+        page_obj = paginator.get_page(page)
+
+        serializer = PurchaseItemSerializer(
+            page_obj.object_list,
+            many=True
+        )
+
+        return Response({
+            "count": paginator.count,
+            "total_pages": paginator.num_pages,
+            "current_page": page_obj.number,
+            "next_page": page_obj.next_page_number()
+            if page_obj.has_next() else None,
+            "previous_page": page_obj.previous_page_number()
+            if page_obj.has_previous() else None,
+            "results": serializer.data
+        })
+
+    @extend_schema(
+    request=PurchaseItemSerializer,
+    responses=PurchaseItemSerializer,
+)
+
+    def post(self, request):
+
+        serializer = PurchaseItemSerializer(
+            data=request.data
+        )
+
+        if serializer.is_valid():
+
+            item = PurchaseItemService.create_purchase_item(
+                serializer.validated_data
+            )
+
+            return Response(
+                PurchaseItemSerializer(item).data,
+                status=status.HTTP_201_CREATED
+            )
+
+        return Response(
+            serializer.errors,
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+
+class PurchaseItemDetailAPIView(APIView):
+
+    def get(self, request, pk):
+
+        item = PurchaseItemService.get_purchase_item(pk)
+
+        if not item:
+            return Response(
+                {"message": "Purchase item not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        serializer = PurchaseItemSerializer(item)
+        return Response(serializer.data)
+
+    @extend_schema(
+    request=PurchaseItemSerializer,
+    responses=PurchaseItemSerializer,
+)
+
+    def put(self, request, pk):
+
+        item = PurchaseItemService.get_purchase_item(pk)
+
+        if not item:
+            return Response(
+                {"message": "Purchase item not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        serializer = PurchaseItemSerializer(
+            item,
+            data=request.data
+        )
+
+        if serializer.is_valid():
+
+            item = PurchaseItemService.update_purchase_item(
+                item,
+                serializer.validated_data
+            )
+
+            return Response(
+                PurchaseItemSerializer(item).data
+            )
+
+        return Response(
+            serializer.errors,
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    def delete(self, request, pk):
+
+        item = PurchaseItemService.get_purchase_item(pk)
+
+        if not item:
+            return Response(
+                {"message": "Purchase item not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        PurchaseItemService.delete_purchase_item(item)
+
+        return Response(
+            {"message": "Purchase item deleted successfully."},
+            status=status.HTTP_204_NO_CONTENT
+        )
+

@@ -21,11 +21,26 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
 urlpatterns = [
     path("admin/", admin.site.urls),
-    path('api/auth/', include('accounts.urls')),
-    path('api/schema/', SpectacularAPIView.as_view(), name='schema'),
-    path('api/docs/', SpectacularSwaggerView.as_view(url_name='schema'), name='swagger-ui'),
-    path('api/catalog/', include('catalog.urls')),
-    path('api/inventory/', include('inventory.urls')),
-    path('api/', include('catalog.urls')),  
-]
 
+    # Authentication
+    path("api/auth/", include("accounts.urls")),
+
+    # Catalog
+    path("api/catalog/", include("catalog.urls")),
+
+    # Inventory
+    path("api/inventory/", include("inventory.urls")),
+
+    # Partners
+    path("api/", include("partners.urls")),
+
+    # Purchases
+    path("api/", include("purchases.urls")),
+
+    # Sales
+    path("api/", include("sales.urls")),
+
+    # Swagger
+    path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
+    path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="swagger-ui"),
+]
