@@ -10,6 +10,9 @@ def record_stock_movement(product_id, quantity, transaction_type, reference_type
     Single source of truth for every stock change.
     Locks the product row so two simultaneous sales/purchases can't corrupt current_stock.
     """
+    if quantity <= 0:
+        raise ValidationError("Quantity must be greater than zero.")
+
     product = Product.objects.select_for_update().get(id=product_id)
     opening_stock = product.current_stock
 

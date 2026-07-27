@@ -6,6 +6,9 @@ class Category(AuditModel):
     name = models.CharField(max_length=100, unique=True)
     description = models.TextField(blank=True, null=True)
 
+    class Meta:
+        ordering = ['name']
+
     def __str__(self):
         return self.name
 
@@ -13,6 +16,10 @@ class Category(AuditModel):
 class Unit(AuditModel):
     name = models.CharField(max_length=50)
     symbol = models.CharField(max_length=10)
+
+    class Meta:
+        ordering = ['name']
+
 
     def __str__(self):
         return f"{self.name} ({self.symbol})"
@@ -29,6 +36,10 @@ class Product(AuditModel):
     reorder_level = models.PositiveIntegerField(default=10)
     barcode = models.CharField(max_length=50, unique=True, blank=True, null=True)
     description = models.TextField(blank=True, null=True)
+
+    class Meta:
+        ordering = ['name']
+
 
     @property
     def is_low_stock(self):
