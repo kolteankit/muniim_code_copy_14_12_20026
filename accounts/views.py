@@ -1,5 +1,5 @@
 from django.shortcuts import render
-
+from drf_spectacular.utils import extend_schema
 # Create your views here.
 from rest_framework import generics, status
 from rest_framework.response import Response
@@ -11,6 +11,7 @@ from .serializers import RegisterSerializer, UserSerializer
 from rest_framework_simplejwt.exceptions import TokenError
 from .models import User, LoginAttempt
 
+@extend_schema(tags=['Auth'])
 class RegisterView(generics.CreateAPIView):
     serializer_class = RegisterSerializer
     permission_classes = [AllowAny]
@@ -40,7 +41,7 @@ def get_client_ip(request):
         return x_forwarded_for.split(',')[0]
     return request.META.get('REMOTE_ADDR')
 
-
+@extend_schema(tags=['Auth'])
 class LoginView(TokenObtainPairView):
     permission_classes = [AllowAny]
     serializer_class = CustomTokenObtainPairSerializer
@@ -50,17 +51,16 @@ class LoginView(TokenObtainPairView):
         ip = get_client_ip(request)
         user_obj = User.objects.filter(email=email).first()
 
-        response = super().post(request, *args, **kwargs)
+        try:
+            response = super().post(request, *args, **kwargs)
+            is_success = response.status_code == 200
+            LoginAttempt.objects.create(email=email, user=user_obj, is_success=is_success, ip_address=ip)
+            return response
+        except Exception:
+            LoginAttempt.objects.create(email=email, user=user_obj, is_success=False, ip_address=ip)
+            raise
 
-        LoginAttempt.objects.create(
-            email=email,
-            user=user_obj,
-            is_success=(response.status_code == 200),
-            ip_address=ip
-        )
-        return response
-
-
+@extend_schema(tags=['Auth'])
 class MeView(APIView):
     permission_classes = [IsAuthenticated]
 

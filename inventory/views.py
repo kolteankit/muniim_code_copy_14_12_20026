@@ -1,3 +1,4 @@
+from django.db import models
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
@@ -5,8 +6,13 @@ from django.core.exceptions import ValidationError
 from catalog.models import Product
 from .services import record_stock_movement
 from .serializers import StockMovementSerializer, ProductStockSerializer
+from rest_framework import generics
+from core.pagination import StandardResultsPagination
+from .serializers import StockHistorySerializer
+from drf_spectacular.utils import extend_schema
+from .models import StockTransaction
 
-
+@extend_schema(tags=['Inventory'])
 class StockInView(APIView):
     def post(self, request):
         serializer = StockMovementSerializer(data=request.data)
@@ -26,6 +32,7 @@ class StockInView(APIView):
         return Response({"success": True, "message": "Stock added", "closing_stock": txn.closing_stock})
 
 
+@extend_schema(tags=['Inventory'])
 class StockOutView(APIView):
     def post(self, request):
         serializer = StockMovementSerializer(data=request.data)
@@ -44,7 +51,7 @@ class StockOutView(APIView):
             return Response({"success": False, "message": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         return Response({"success": True, "message": "Stock removed", "closing_stock": txn.closing_stock})
 
-
+@extend_schema(tags=['Inventory'])
 class CurrentStockView(APIView):
     def get(self, request):
         products = Product.objects.filter(is_active=True)
@@ -52,6 +59,7 @@ class CurrentStockView(APIView):
         return Response({"success": True, "data": data})
 
 
+@extend_schema(tags=['Inventory'])
 class StockAdjustmentView(APIView):
     """Manual correction — e.g. after physical stock count."""
     def post(self, request):
@@ -59,9 +67,25 @@ class StockAdjustmentView(APIView):
         new_stock = request.data.get('new_stock')
         remarks = request.data.get('remarks', 'Manual adjustment')
 
-        product = Product.objects.get(id=product_id)
-        diff = new_stock - product.current_stock
+        if product_id is None or new_stock is None:
+            return Response(
+                {"success": False, "message": "product_id and new_stock are required"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        if new_stock < 0:
+            return Response(
+                {"success": False, "message": "new_stock cannot be negative"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
+        product = Product.objects.filter(id=product_id, is_active=True).first()
+        if not product:
+            return Response(
+                {"success": False, "message": "Product does not exist or is inactive"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        diff = new_stock - product.current_stock
         if diff == 0:
             return Response({"success": True, "message": "No change needed"})
 
@@ -79,3 +103,35 @@ class StockAdjustmentView(APIView):
         except ValidationError as e:
             return Response({"success": False, "message": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         return Response({"success": True, "message": "Stock adjusted", "closing_stock": txn.closing_stock})
+
+
+@extend_schema(tags=['Inventory'])
+class StockHistoryView(generics.ListAPIView):
+    """
+    GET /api/inventory/history/                → all transactions
+    GET /api/inventory/history/?product_id=1    → filter by product
+    GET /api/inventory/history/?type=IN         → filter by IN/OUT
+    """
+    serializer_class = StockHistorySerializer
+    pagination_class = StandardResultsPagination
+
+    def get_queryset(self):
+        qs = StockTransaction.objects.select_related('product').order_by('-transaction_date')
+        product_id = self.request.query_params.get('product_id')
+        txn_type = self.request.query_params.get('type')
+        if product_id:
+            qs = qs.filter(product_id=product_id)
+        if txn_type:
+            qs = qs.filter(transaction_type=txn_type)
+        return qs
+
+@extend_schema(tags=['Inventory'])
+class LowStockView(generics.ListAPIView):
+    """Products at or below their reorder_level — for dashboard/alerts."""
+    serializer_class = ProductStockSerializer
+
+    def get_queryset(self):
+        return Product.objects.filter(
+            is_active=True,
+            current_stock__lte=models.F('reorder_level')
+        )
