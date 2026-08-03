@@ -1,3 +1,5 @@
+from django.db import transaction
+from inventory.services import record_stock_movement
 from .repositories import (
     PurchaseRepository,
     PurchaseItemRepository
@@ -15,7 +17,9 @@ class PurchaseService:
         return PurchaseRepository.get_by_id(pk)
 
     @staticmethod
-    def create_purchase(data):
+    def create_purchase(data, user=None):
+        if user:
+            data['created_by'] = user
         return PurchaseRepository.create(data)
 
     @staticmethod
@@ -25,6 +29,13 @@ class PurchaseService:
     @staticmethod
     def delete_purchase(purchase):
         PurchaseRepository.delete(purchase)
+
+    @staticmethod
+    def recalculate_total(purchase):
+        total = sum(item.subtotal for item in purchase.items.all())
+        purchase.total_amount = total
+        purchase.save(update_fields=['total_amount'])
+        return purchase
 
 
 class PurchaseItemService:
@@ -38,8 +49,25 @@ class PurchaseItemService:
         return PurchaseItemRepository.get_by_id(pk)
 
     @staticmethod
-    def create_purchase_item(data):
-        return PurchaseItemRepository.create(data)
+    def create_purchase_item(data, user):
+        with transaction.atomic():
+            item = PurchaseItemRepository.create(data)
+
+            # Stock IN trigger — pehle ye missing tha
+            record_stock_movement(
+                product_id=item.product_id,
+                quantity=item.quantity,
+                transaction_type='IN',
+                reference_type='purchase',
+                reference_id=item.purchase_id,
+                user=user,
+                remarks=f"Purchase #{item.purchase.purchase_number}"
+            )
+
+            # Purchase ka total_amount update
+            PurchaseService.recalculate_total(item.purchase)
+
+        return item
 
     @staticmethod
     def update_purchase_item(item, data):
