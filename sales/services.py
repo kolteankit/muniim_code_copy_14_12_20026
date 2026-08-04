@@ -118,8 +118,7 @@ class InvoiceItemService:
             with transaction.atomic():
                 item = InvoiceItemRepository.create(data)
 
-                # ← Yehi fix hai: ab record_stock_movement se stock update hoga,
-                #    audit trail (StockTransaction) bhi automatically ban jaayega
+               
                 record_stock_movement(
                     product_id=product.id,
                     quantity=quantity,
@@ -132,7 +131,7 @@ class InvoiceItemService:
 
                 InvoiceService.update_invoice_total(item.invoice)
         except ValidationError as e:
-            # views.py sirf ValueError catch karta hai, isliye convert kar rahe hain
+            
             raise ValueError(str(e))
 
         return item

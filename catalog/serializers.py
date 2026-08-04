@@ -8,6 +8,14 @@ class CategorySerializer(serializers.ModelSerializer):
         fields = '__all__'
         read_only_fields = ['created_by', 'updated_by']
 
+    def validate_name(self, value):
+        qs = Category.objects.filter(name=value, is_active=True)
+        if self.instance:
+            qs = qs.exclude(pk=self.instance.pk)   
+        if qs.exists():
+            raise serializers.ValidationError("A category with this name already exists.")
+        return value
+
 
 class UnitSerializer(serializers.ModelSerializer):
     class Meta:

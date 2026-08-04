@@ -26,7 +26,7 @@ class SalesIntegrationTests(TestCase):
             customer_code='CUST-1'
         )
 
-        # Product mein pehle se kuch stock daal do (jaise Purchase se aata hai), test ke liye
+        
         record_stock_movement(
             product_id=self.product.id, quantity=50, transaction_type='IN',
             reference_type='adjustment', reference_id=0, user=self.user,
@@ -72,9 +72,9 @@ class SalesIntegrationTests(TestCase):
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
 
         self.product.refresh_from_db()
-        self.assertEqual(self.product.current_stock, 50)  # unchanged, koi deduction nahi hona chahiye
+        self.assertEqual(self.product.current_stock, 50)  
 
-        # StockTransaction bhi nahi banni chahiye is failed attempt ke liye
+        
         txn_count = StockTransaction.objects.filter(
             product=self.product, transaction_type='OUT'
         ).count()

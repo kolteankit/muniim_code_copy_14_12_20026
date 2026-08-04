@@ -1,13 +1,21 @@
 from django.db import models
 from core.models import AuditModel
+from django.db.models import Q
 
 
 class Category(AuditModel):
-    name = models.CharField(max_length=100, unique=True)
+    name = models.CharField(max_length=100)
     description = models.TextField(blank=True, null=True)
 
     class Meta:
         ordering = ['name']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['name'],
+                condition=Q(is_active=True),
+                name='unique_active_category_name'
+            )
+        ]
 
     def __str__(self):
         return self.name
