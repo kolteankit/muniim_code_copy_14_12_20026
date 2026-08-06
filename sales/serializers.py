@@ -8,6 +8,7 @@ class InvoiceSerializer(serializers.ModelSerializer):
     class Meta:
         model = Invoice
         fields = "__all__"
+        read_only_fields = ["total_amount"]
 
     def validate_total_amount(self, value):
         if value < 0:

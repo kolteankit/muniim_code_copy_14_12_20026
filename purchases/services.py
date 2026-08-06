@@ -1,3 +1,6 @@
+
+from django.db.models import Sum
+from catalog.models import Product
 from .repositories import (
     PurchaseRepository,
     PurchaseItemRepository
@@ -37,14 +40,73 @@ class PurchaseItemService:
     def get_purchase_item(pk):
         return PurchaseItemRepository.get_by_id(pk)
 
+    
     @staticmethod
     def create_purchase_item(data):
-        return PurchaseItemRepository.create(data)
 
+        data["subtotal"] = (
+            data["quantity"] * data["unit_price"]
+        )
+
+        purchase_item = PurchaseItemRepository.create(data)
+
+        # Increase Stock
+        product = purchase_item.product
+        product.current_stock += purchase_item.quantity
+        product.save()
+
+        # Update Purchase Total
+        PurchaseItemService.update_purchase_total(
+            purchase_item.purchase
+        )
+
+        return purchase_item
+
+    ## helper function
+    @staticmethod
+    def update_purchase_total(purchase):
+        total = purchase.items.aggregate(
+            total=Sum("subtotal")
+        )["total"] or 0
+
+        purchase.total_amount = total
+        purchase.save()
+
+   
+    
     @staticmethod
     def update_purchase_item(item, data):
-        return PurchaseItemRepository.update(item, data)
+
+        old_quantity = item.quantity
+
+        quantity = data.get("quantity", item.quantity)
+        unit_price = data.get("unit_price", item.unit_price)
+
+        data["subtotal"] = quantity * unit_price
+
+        item = PurchaseItemRepository.update(item, data)
+
+        difference = item.quantity - old_quantity
+
+        product = item.product
+        product.current_stock += difference
+        product.save()
+
+        PurchaseItemService.update_purchase_total(item.purchase)
+
+        return item
 
     @staticmethod
     def delete_purchase_item(item):
+
+        product = item.product
+        product.current_stock -= item.quantity
+        product.save()
+
+        purchase = item.purchase
+
         PurchaseItemRepository.delete(item)
+
+        PurchaseItemService.update_purchase_total(
+            purchase
+        )

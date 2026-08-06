@@ -5,7 +5,11 @@ from rest_framework import status
 from django.core.exceptions import ValidationError
 from catalog.models import Product
 from .services import record_stock_movement
-from .serializers import StockMovementSerializer, ProductStockSerializer
+from .serializers import (
+    StockMovementSerializer,
+    ProductStockSerializer,
+    StockAdjustmentSerializer
+)
 from rest_framework import generics
 from core.pagination import StandardResultsPagination
 from .serializers import StockHistorySerializer
@@ -59,13 +63,20 @@ class CurrentStockView(APIView):
         return Response({"success": True, "data": data})
 
 
-@extend_schema(tags=['Inventory'])
+@extend_schema(
+    tags=["Inventory"],
+    request=StockAdjustmentSerializer,
+    responses={200: None}
+)
 class StockAdjustmentView(APIView):
     """Manual correction — e.g. after physical stock count."""
     def post(self, request):
-        product_id = request.data.get('product_id')
-        new_stock = request.data.get('new_stock')
-        remarks = request.data.get('remarks', 'Manual adjustment')
+        serializer = StockAdjustmentSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        product_id = serializer.validated_data["product_id"]
+        new_stock = serializer.validated_data["new_stock"]
+        remarks = serializer.validated_data["remarks"]
 
         if product_id is None or new_stock is None:
             return Response(

@@ -144,13 +144,6 @@ class InvoiceItemService:
 
         return True
 
-    @staticmethod
-    def reduce_stock(product, quantity):
-
-        product.current_stock -= quantity
-        product.save()
-
-        return product
     
     @staticmethod
     def reduce_stock(product, quantity):
@@ -160,68 +153,121 @@ class InvoiceItemService:
 
         return product
 
+    
     @staticmethod
     def create_invoice_item(data):
 
         product = data["product"]
 
-        InvoiceItemService.validate_product(product)
-
-        quantity = data["quantity"]
-
         InvoiceItemService.validate_stock(
             product,
-            quantity
+            data["quantity"]
         )
 
-        unit_price = data["unit_price"]
+        data["subtotal"] = (
+            data["quantity"] * data["unit_price"]
+        )
 
-        data["subtotal"] = quantity * unit_price
-
-        item = InvoiceItemRepository.create(data)
+        invoice_item = InvoiceItemRepository.create(data)
 
         InvoiceItemService.reduce_stock(
             product,
-            quantity
+            invoice_item.quantity
         )
 
-        InvoiceService.update_invoice_total(
-        item.invoice
+        InvoiceItemService.update_invoice_total(
+            invoice_item.invoice
         )
 
-        return item
+        return invoice_item
+    
+    @staticmethod
+    def update_invoice_total(invoice):
+
+        total = invoice.items.aggregate(
+            total=Sum("subtotal")
+        )["total"] or 0
+
+        invoice.total_amount = total
+        invoice.save()
 
     @staticmethod
     def update_invoice_item(item, data):
 
-        product = data["product"]
+        old_product = item.product
+        new_product = data["product"]
 
-        InvoiceItemService.validate_product(product)
+        old_quantity = item.quantity
+        new_quantity = data["quantity"]
 
-        quantity = data["quantity"]
+        # Product changed
+        if old_product.id != new_product.id:
 
-        InvoiceItemService.validate_stock(
-            product,
-            quantity
+            # Restore old stock
+            old_product.current_stock += old_quantity
+            old_product.save()
+
+            # Validate stock of new product
+            InvoiceItemService.validate_stock(
+                new_product,
+                new_quantity
+            )
+
+            # Reduce stock of new product
+            InvoiceItemService.reduce_stock(
+                new_product,
+                new_quantity
+            )
+
+        else:
+
+            # Restore previous stock
+            old_product.current_stock += old_quantity
+
+            # Validate available stock
+            InvoiceItemService.validate_stock(
+                old_product,
+                new_quantity
+            )
+
+            # Save restored stock first
+            old_product.save()
+
+            # Reduce new quantity
+            InvoiceItemService.reduce_stock(
+                old_product,
+                new_quantity
+            )
+
+        # Calculate subtotal
+        data["subtotal"] = (
+            new_quantity * data["unit_price"]
         )
 
-        unit_price = data["unit_price"]
-
-        data["subtotal"] = quantity * unit_price
-
+        # Update invoice item
         item = InvoiceItemRepository.update(item, data)
 
-        InvoiceService.update_invoice_total(
+        # Update invoice total
+        InvoiceItemService.update_invoice_total(
             item.invoice
         )
 
         return item
+    
+
+
 
     @staticmethod
     def delete_invoice_item(item):
+
+        product = item.product
+
+        # Restore stock
+        product.current_stock += item.quantity
+        product.save()
 
         invoice = item.invoice
 
         InvoiceItemRepository.delete(item)
 
-        InvoiceService.update_invoice_total(invoice)
+        InvoiceItemService.update_invoice_total(invoice)
