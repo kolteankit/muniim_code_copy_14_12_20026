@@ -9,6 +9,7 @@ class PurchaseSerializer(serializers.ModelSerializer):
     class Meta:
         model = Purchase
         fields = "__all__"
+        read_only_fields = ["total_amount"]
 
     def validate_purchase_number(self, value):
 
@@ -19,21 +20,13 @@ class PurchaseSerializer(serializers.ModelSerializer):
 
         return value
 
-    def validate_total_amount(self, value):
-
-        if value < 0:
-            raise serializers.ValidationError(
-                "Total amount cannot be negative."
-            )
-
-        return value
-
 
 class PurchaseItemSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = PurchaseItem
         fields = "__all__"
+        read_only_fields = ["subtotal"]
 
     def validate_quantity(self, value):
 

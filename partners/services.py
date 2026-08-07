@@ -1,4 +1,5 @@
 from .repositories import CustomerRepository, SupplierRepository
+from django.db.models.deletion import ProtectedError
 
 
 class CustomerService:
