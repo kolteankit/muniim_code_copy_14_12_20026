@@ -40,3 +40,13 @@ class StockHistorySerializer(serializers.ModelSerializer):
             'transaction_type', 'quantity', 'reference_type', 'reference_id',
             'opening_stock', 'closing_stock', 'remarks', 'transaction_date'
         ]
+
+
+class StockAdjustmentSerializer(serializers.Serializer):
+    product_id = serializers.IntegerField()
+    new_stock = serializers.IntegerField(min_value=0)
+    remarks = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="Manual adjustment"
+    )

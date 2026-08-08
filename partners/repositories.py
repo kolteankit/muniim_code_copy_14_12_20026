@@ -1,5 +1,6 @@
 from .models import Customer, Supplier
 from django.db.models import Q
+from django.db.models.deletion import ProtectedError
 
 
 class CustomerRepository:

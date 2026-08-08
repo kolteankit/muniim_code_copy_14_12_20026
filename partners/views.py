@@ -1,8 +1,6 @@
 from django.shortcuts import render
 from drf_spectacular.utils import extend_schema
 
-# Create your views here.
-
 from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -10,6 +8,12 @@ from django.core.paginator import Paginator
 
 from .serializers import CustomerSerializer, SupplierSerializer
 from .services import CustomerService, SupplierService
+
+from django.db.models.deletion import ProtectedError
+from rest_framework import status
+from rest_framework.response import Response
+# Create your views here.
+
 
 
 # =========================
@@ -122,12 +126,24 @@ class CustomerDetailAPIView(APIView):
         if not customer:
             return Response(
                 {"message": "Customer not found."},
-                status=status.HTTP_404_NOT_FOUND
+                status=status.HTTP_404_NOT_FOUND,
             )
 
-        CustomerService.delete_customer(customer)
+        try:
+            CustomerService.delete_customer(customer)
 
-        return Response(status=status.HTTP_204_NO_CONTENT)
+            return Response(
+                {"message": "Customer deleted successfully"},
+                status=status.HTTP_200_OK,
+            )
+
+        except ProtectedError:
+            return Response(
+                {
+                    "error": "Customer cannot be deleted because it is associated with existing invoices."
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
 
 
 # =========================
@@ -236,19 +252,30 @@ class SupplierDetailAPIView(APIView):
         }
     )
 
+    
+
     def delete(self, request, pk):
 
         supplier = SupplierService.get_supplier(pk)
 
         if not supplier:
             return Response(
-                {"message": "Supplier not found."},
-                status=status.HTTP_404_NOT_FOUND
+                {"error": "Supplier not found"},
+                status=status.HTTP_404_NOT_FOUND,
             )
 
-        SupplierService.delete_supplier(supplier)
+        try:
+            SupplierService.delete_supplier(supplier)
 
-        return Response(
-            {"message": "Supplier deleted successfully."},
-            status=status.HTTP_204_NO_CONTENT
-        )
+            return Response(
+                {"message": "Supplier deleted successfully"},
+                status=status.HTTP_200_OK,
+            )
+
+        except ProtectedError:
+            return Response(
+                {
+                    "error": "Supplier cannot be deleted because it is associated with existing purchases."
+                },
+                status=status.HTTP_409_CONFLICT,
+            )

@@ -214,14 +214,11 @@ class InvoiceItemListCreateAPIView(APIView):
     )
     def post(self, request):
 
-        serializer = InvoiceItemSerializer(
-            data=request.data
-        )
+        serializer = InvoiceItemSerializer(data=request.data)
 
         if serializer.is_valid():
 
             try:
-
                 item = InvoiceItemService.create_invoice_item(
                     serializer.validated_data,
                     request.user
@@ -233,16 +230,15 @@ class InvoiceItemListCreateAPIView(APIView):
                 )
 
             except ValueError as e:
-
                 return Response(
-                    {"message": str(e)},
+                    {"error": str(e)},
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
         return Response(
             serializer.errors,
             status=status.HTTP_400_BAD_REQUEST
-        )
+    )
 
 
 
