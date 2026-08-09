@@ -20,14 +20,13 @@ class BaseAuditViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user)
-    
+
     def perform_update(self, serializer):
         serializer.save(updated_by=self.request.user)
-    
+        
     def perform_destroy(self, instance):
         instance.is_active = False
         instance.save()
-
 
 class CategoryViewSet(BaseAuditViewSet):
     queryset = Category.objects.filter(is_active=True)
