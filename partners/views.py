@@ -1,4 +1,3 @@
-from django.shortcuts import render
 from drf_spectacular.utils import extend_schema
 
 from rest_framework import status
@@ -10,8 +9,7 @@ from .serializers import CustomerSerializer, SupplierSerializer
 from .services import CustomerService, SupplierService
 
 from django.db.models.deletion import ProtectedError
-from rest_framework import status
-from rest_framework.response import Response
+from rest_framework.exceptions import ValidationError
 # Create your views here.
 
 
@@ -29,8 +27,17 @@ class CustomerListCreateAPIView(APIView):
     def get(self, request):
         search = request.query_params.get("search")
 
-        page = int(request.query_params.get("page", 1))
-        page_size = int(request.query_params.get("page_size", 10))
+        try:
+            page = int(request.query_params.get("page", 1))
+            page_size = int(request.query_params.get("page_size", 10))
+
+            if page < 1 or page_size < 1:
+                raise ValueError
+
+        except ValueError:
+            raise ValidationError({
+                "message": "page and page_size must be positive integers."
+            })
 
         customers = CustomerService.get_all_customers(search)
 
@@ -158,8 +165,17 @@ class SupplierListCreateAPIView(APIView):
 
         search = request.query_params.get("search")
 
-        page = int(request.query_params.get("page", 1))
-        page_size = int(request.query_params.get("page_size", 10))
+        try:
+            page = int(request.query_params.get("page", 1))
+            page_size = int(request.query_params.get("page_size", 10))
+
+            if page < 1 or page_size < 1:
+                raise ValueError
+
+        except ValueError:
+            raise ValidationError({
+                "message": "page and page_size must be positive integers."
+            })
 
         suppliers = SupplierService.get_all_suppliers(search)
 

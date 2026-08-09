@@ -5,6 +5,7 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from drf_spectacular.utils import extend_schema
+from rest_framework.exceptions import ValidationError
 
 from .serializers import (
     PurchaseSerializer,
@@ -25,8 +26,17 @@ class PurchaseListCreateAPIView(APIView):
 
         search = request.query_params.get("search")
 
-        page = int(request.query_params.get("page", 1))
-        page_size = int(request.query_params.get("page_size", 10))
+        try:
+            page = int(request.query_params.get("page", 1))
+            page_size = int(request.query_params.get("page_size", 10))
+
+            if page < 1 or page_size < 1:
+                raise ValueError
+
+        except ValueError:
+            raise ValidationError({
+                "message": "page and page_size must be positive integers."
+            })
 
         purchases = PurchaseService.get_all_purchases(search)
 
@@ -138,13 +148,20 @@ class PurchaseDetailAPIView(APIView):
                 status=status.HTTP_404_NOT_FOUND
             )
 
-        PurchaseService.delete_purchase(purchase)
+        try:
+
+            PurchaseService.delete_purchase(purchase)
+
+        except ValueError as e:
+
+            return Response(
+                {"message": str(e)},
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
         return Response(
-            {"message": "Purchase deleted successfully."},
             status=status.HTTP_204_NO_CONTENT
         )
-
 
 class PurchaseItemListCreateAPIView(APIView):
 
@@ -152,8 +169,17 @@ class PurchaseItemListCreateAPIView(APIView):
 
         purchase_id = request.query_params.get("purchase_id")
 
-        page = int(request.query_params.get("page", 1))
-        page_size = int(request.query_params.get("page_size", 10))
+        try:
+            page = int(request.query_params.get("page", 1))
+            page_size = int(request.query_params.get("page_size", 10))
+
+            if page < 1 or page_size < 1:
+                raise ValueError
+
+        except ValueError:
+            raise ValidationError({
+                "message": "page and page_size must be positive integers."
+            })
 
         items = PurchaseItemService.get_all_purchase_items(
             purchase_id
@@ -267,10 +293,18 @@ class PurchaseItemDetailAPIView(APIView):
                 status=status.HTTP_404_NOT_FOUND
             )
 
-        PurchaseItemService.delete_purchase_item(item)
+        try:
+
+            PurchaseItemService.delete_purchase_item(item)
+
+        except ValueError as e:
+
+            return Response(
+                {"message": str(e)},
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
         return Response(
-            {"message": "Purchase item deleted successfully."},
             status=status.HTTP_204_NO_CONTENT
         )
 

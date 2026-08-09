@@ -6,6 +6,12 @@ class CustomerSerializer(serializers.ModelSerializer):
     class Meta:
         model = Customer
         fields = "__all__"
+        read_only_fields = [
+            "id",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
 
     def validate_phone(self, value):
         if not value.isdigit():
@@ -33,6 +39,12 @@ class SupplierSerializer(serializers.ModelSerializer):
     class Meta:
         model = Supplier
         fields = "__all__"
+        read_only_fields = [
+            "id",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
 
     def validate_phone(self, value):
         if not value.isdigit():

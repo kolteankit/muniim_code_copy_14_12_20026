@@ -15,12 +15,15 @@ from drf_spectacular.utils import extend_schema, extend_schema_view
 
 class BaseAuditViewSet(viewsets.ModelViewSet):
     """Shared create/update/soft-delete behavior for all catalog models."""
+
+    pagination_class = StandardResultsPagination
+
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user)
-
+    
     def perform_update(self, serializer):
         serializer.save(updated_by=self.request.user)
-
+    
     def perform_destroy(self, instance):
         instance.is_active = False
         instance.save()
@@ -58,7 +61,6 @@ class UnitViewSet(BaseAuditViewSet):
 class ProductViewSet(BaseAuditViewSet):
     queryset = Product.objects.filter(is_active=True).select_related('category', 'unit')
     serializer_class = ProductSerializer
-    pagination_class = StandardResultsPagination
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
     search_fields = ['name', 'sku', 'barcode']
     ordering_fields = ['name', 'selling_price', 'current_stock', 'created_at']
