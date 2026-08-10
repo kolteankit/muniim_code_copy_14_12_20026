@@ -14,10 +14,30 @@ class CatalogTests(TestCase):
         resp = self.client.post('/api/catalog/categories/', {"name": "Groceries"})
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
 
+    # def test_duplicate_category_name_rejected(self):
+    #     self.client.post('/api/catalog/categories/', {"name": "Groceries"})
+    #     resp = self.client.post('/api/catalog/categories/', {"name": "Groceries"})
+    #     self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+
     def test_duplicate_category_name_rejected(self):
-        self.client.post('/api/catalog/categories/', {"name": "Groceries"})
-        resp = self.client.post('/api/catalog/categories/', {"name": "Groceries"})
-        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        first = self.client.post(
+            '/api/catalog/categories/',
+            {"name": "Groceries"}
+        )
+        
+
+        second = self.client.post(
+            '/api/catalog/categories/',
+            {"name": "Groceries"}
+        )
+
+        
+
+        
+        self.assertEqual(
+            second.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
 
     def test_soft_delete_removes_from_list(self):
         create = self.client.post('/api/catalog/categories/', {"name": "Toys"})

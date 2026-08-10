@@ -111,8 +111,14 @@ class PurchaseItemService:
 
             purchase_item = PurchaseItemRepository.create(data)
 
-            product.current_stock += quantity
-            product.save(update_fields=["current_stock"])
+            record_stock_movement(
+             product_id=product.id,
+             quantity=quantity,
+             transaction_type="IN",
+             reference_type="purchase",
+             reference_id=purchase_item.purchase_id,
+             user=data.get("created_by")
+           )
 
             PurchaseItemService.update_purchase_total(
                 purchase_item.purchase

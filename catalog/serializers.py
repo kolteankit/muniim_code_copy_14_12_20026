@@ -6,7 +6,7 @@ class CategorySerializer(serializers.ModelSerializer):
     class Meta:
         model = Category
         fields = '__all__'
-        read_only_fields = ['created_by', 'updated_by']
+        read_only_fields = ['is_active', 'created_by', 'updated_by']
 
     def validate_name(self, value):
         qs = Category.objects.filter(name=value, is_active=True)
@@ -21,7 +21,7 @@ class UnitSerializer(serializers.ModelSerializer):
     class Meta:
         model = Unit
         fields = '__all__'
-        read_only_fields = ['created_by', 'updated_by']
+        read_only_fields = ['is_active', 'created_by', 'updated_by']
 
 
 class ProductSerializer(serializers.ModelSerializer):
@@ -32,4 +32,4 @@ class ProductSerializer(serializers.ModelSerializer):
     class Meta:
         model = Product
         fields = '__all__'
-        read_only_fields = ['current_stock', 'created_by', 'updated_by']
+        read_only_fields = ['current_stock','is_active', 'created_by', 'updated_by']

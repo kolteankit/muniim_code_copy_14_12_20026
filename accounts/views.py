@@ -1,4 +1,4 @@
-from django.http import request
+# from django.http import request
 from django.shortcuts import render
 from drf_spectacular.utils import extend_schema
 from rest_framework import generics, status
@@ -45,7 +45,6 @@ def get_client_ip(request):
     return request.META.get('REMOTE_ADDR')
 
 @extend_schema(tags=['Auth'])
-
 class LoginView(TokenObtainPairView):
     permission_classes = [AllowAny]
     serializer_class = CustomTokenObtainPairSerializer
@@ -69,54 +68,53 @@ class LoginView(TokenObtainPairView):
 
         return failed_attempts >= self.MAX_FAILED_ATTEMPTS
 
+    def post(self, request, *args, **kwargs):
+        email = request.data.get('email', '').strip().lower()
+        ip = get_client_ip(request)
 
-def post(self, request, *args, **kwargs):
-    email = request.data.get('email', '').strip().lower()
-    ip = get_client_ip(request)
+        user_obj = User.objects.filter(email=email).first()
 
-    user_obj = User.objects.filter(email=email).first()
+        
+        if self.is_account_locked(email):
+            return Response(
+                {
+                    "success": False,
+                    "message": (
+                        "Too many failed login attempts. "
+                        "Please try again later."
+                    )
+                },
+                status=status.HTTP_429_TOO_MANY_REQUESTS
+            )
 
-    # Check whether this account is temporarily locked
-    if self.is_account_locked(email):
-        return Response(
-            {
-                "success": False,
-                "message": (
-                    "Too many failed login attempts. "
-                    "Please try again later."
-                )
-            },
-            status=status.HTTP_429_TOO_MANY_REQUESTS
-        )
+        try:
+            response = super().post(
+                request,
+                *args,
+                **kwargs
+            )
 
-    try:
-        response = super().post(
-            request,
-            *args,
-            **kwargs
-        )
+            # Successful login
+            LoginAttempt.objects.create(
+                email=email,
+                user=user_obj,
+                is_success=True,
+                ip_address=ip
+            )
 
-        # Successful login
-        LoginAttempt.objects.create(
-            email=email,
-            user=user_obj,
-            is_success=True,
-            ip_address=ip
-        )
+            return response
 
-        return response
+        except AuthenticationFailed:
 
-    except AuthenticationFailed:
+            # Failed login
+            LoginAttempt.objects.create(
+                email=email,
+                user=user_obj,
+                is_success=False,
+                ip_address=ip
+            )
 
-        # Failed login
-        LoginAttempt.objects.create(
-            email=email,
-            user=user_obj,
-            is_success=False,
-            ip_address=ip
-        )
-
-        raise
+            raise
 
 
 @extend_schema(tags=['Auth'])

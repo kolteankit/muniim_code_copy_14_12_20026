@@ -19,7 +19,7 @@ class BaseAuditViewSet(viewsets.ModelViewSet):
     pagination_class = StandardResultsPagination
 
     def perform_create(self, serializer):
-        serializer.save(created_by=self.request.user)
+        serializer.save(created_by=self.request.user,is_active=True)
 
     def perform_update(self, serializer):
         serializer.save(updated_by=self.request.user)

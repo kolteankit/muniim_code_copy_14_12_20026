@@ -219,8 +219,7 @@ class PurchaseItemListCreateAPIView(APIView):
         if serializer.is_valid():
 
             item = PurchaseItemService.create_purchase_item(
-                serializer.validated_data,
-                request.user
+                  serializer.validated_data
             )
 
             return Response(
