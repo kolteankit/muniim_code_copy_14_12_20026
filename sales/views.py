@@ -75,7 +75,8 @@ class InvoiceListCreateAPIView(APIView):
         if serializer.is_valid():
 
             invoice = InvoiceService.create_invoice(
-                serializer.validated_data
+                serializer.validated_data,
+                request.user
             )
 
             return Response(
@@ -237,7 +238,7 @@ class InvoiceItemListCreateAPIView(APIView):
 
             try:
                 item = InvoiceItemService.create_invoice_item(
-                    serializer.validated_data
+                    serializer.validated_data   
                 )
 
                 return Response(

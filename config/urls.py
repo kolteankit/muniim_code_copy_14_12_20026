@@ -25,6 +25,12 @@ urlpatterns = [
     # Authentication
     path("api/auth/", include("accounts.urls")),
 
+    # Catalog
+    path("api/catalog/", include("catalog.urls")),
+
+    # Inventory
+    path("api/inventory/", include("inventory.urls")),
+
     # Partners
     path("api/", include("partners.urls")),
 
@@ -33,12 +39,6 @@ urlpatterns = [
 
     # Sales
     path("api/", include("sales.urls")),
-
-    # Catalog
-    path("api/catalog/", include("catalog.urls")),
-
-    # Inventory
-    path("api/inventory/", include("inventory.urls")),
 
     # Reports
     path("api/reports/", include("reports.urls")),

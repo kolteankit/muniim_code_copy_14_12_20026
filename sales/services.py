@@ -4,19 +4,20 @@ from .repositories import (
 )
 from django.db import transaction
 from django.db.models import Sum
+from django.core.exceptions import ValidationError
 from io import BytesIO
 
 from reportlab.pdfgen import canvas
 from reportlab.lib.units import inch
 from .models import InvoiceItem
 from catalog.models import Product
+from inventory.services import record_stock_movement
 
 
 class InvoiceService:
 
     @staticmethod
     def update_invoice_total(invoice):
-
         total = (
             InvoiceItem.objects
             .filter(
@@ -28,75 +29,44 @@ class InvoiceService:
 
         invoice.total_amount = total
         invoice.save()
-
         return invoice
 
     @staticmethod
     def generate_invoice_pdf(invoice):
-
+        # ... (ye poora as-is rehne do, koi change nahi)
         buffer = BytesIO()
-
         pdf = canvas.Canvas(buffer)
-
         pdf.setTitle(f"Invoice-{invoice.invoice_number}")
-
         y = 800
-
         pdf.setFont("Helvetica-Bold", 16)
         pdf.drawString(200, y, "MINI ERP")
-
         y -= 40
-
         pdf.setFont("Helvetica", 12)
-
         pdf.drawString(50, y, f"Invoice Number : {invoice.invoice_number}")
-
         y -= 20
-
         pdf.drawString(50, y, f"Invoice Date : {invoice.invoice_date}")
-
         y -= 20
-
         pdf.drawString(50, y, f"Customer : {invoice.customer.name}")
-
         y -= 40
-
         pdf.setFont("Helvetica-Bold", 12)
-
         pdf.drawString(50, y, "Product")
         pdf.drawString(250, y, "Qty")
         pdf.drawString(320, y, "Price")
         pdf.drawString(420, y, "Subtotal")
-
         y -= 20
-
         pdf.setFont("Helvetica", 12)
-
         for item in invoice.items.filter(is_active=True):
-
             pdf.drawString(50, y, item.product.name)
             pdf.drawString(250, y, str(item.quantity))
             pdf.drawString(320, y, str(item.unit_price))
             pdf.drawString(420, y, str(item.subtotal))
-
             y -= 20
-
         y -= 20
-
         pdf.setFont("Helvetica-Bold", 12)
-
-        pdf.drawString(
-            320,
-            y,
-            f"Grand Total : {invoice.total_amount}"
-        )
-
+        pdf.drawString(320, y, f"Grand Total : {invoice.total_amount}")
         pdf.showPage()
-
         pdf.save()
-
         buffer.seek(0)
-
         return buffer
 
     @staticmethod
@@ -108,7 +78,9 @@ class InvoiceService:
         return InvoiceRepository.get_by_id(pk)
 
     @staticmethod
-    def create_invoice(data):
+    def create_invoice(data, user=None):
+        if user:
+            data['created_by'] = user
         return InvoiceRepository.create(data)
 
     @staticmethod
@@ -169,7 +141,6 @@ class InvoiceItemService:
 
     @staticmethod
     def validate_product(product):
-
         if not product.is_active:
             raise ValueError("Selected product is inactive.")
 
@@ -215,8 +186,15 @@ class InvoiceItemService:
 
             invoice_item = InvoiceItemRepository.create(data)
 
-            product.current_stock -= quantity
-            product.save(update_fields=["current_stock"])
+            record_stock_movement(
+                product_id=product.id,
+                quantity=quantity,
+                transaction_type="OUT",
+                reference_type="sale",
+                reference_id=invoice_item.invoice.id,
+                user=invoice_item.invoice.created_by,
+                remarks=f"Stock consumed for invoice {invoice_item.invoice.invoice_number}",
+            )
 
             InvoiceService.update_invoice_total(
                 invoice_item.invoice
@@ -319,11 +297,16 @@ class InvoiceItemService:
                 .get(pk=item.product_id)
             )
 
+            # Restore stock
             product.current_stock += item.quantity
             product.save(update_fields=["current_stock"])
 
             invoice = item.invoice
 
+            # Soft delete invoice item
             InvoiceItemRepository.delete(item)
 
+            # Recalculate invoice total
             InvoiceService.update_invoice_total(invoice)
+
+            return True

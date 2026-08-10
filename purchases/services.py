@@ -1,3 +1,5 @@
+from django.db import transaction
+from inventory.services import record_stock_movement
 
 from django.db.models import Sum
 from catalog.models import Product
@@ -19,7 +21,9 @@ class PurchaseService:
         return PurchaseRepository.get_by_id(pk)
 
     @staticmethod
-    def create_purchase(data):
+    def create_purchase(data, user=None):
+        if user:
+            data['created_by'] = user
         return PurchaseRepository.create(data)
 
     @staticmethod
@@ -67,6 +71,13 @@ class PurchaseService:
 
             # Soft delete purchase
             PurchaseRepository.delete(purchase)
+
+    @staticmethod
+    def recalculate_total(purchase):
+        total = sum(item.subtotal for item in purchase.items.all())
+        purchase.total_amount = total
+        purchase.save(update_fields=['total_amount'])
+        return purchase
 
 
 class PurchaseItemService:
