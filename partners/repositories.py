@@ -1,13 +1,12 @@
 from .models import Customer, Supplier
 from django.db.models import Q
-from django.db.models.deletion import ProtectedError
 
 
 class CustomerRepository:
 
     @staticmethod
     def get_all(search=None):
-        queryset = Customer.objects.all()
+        queryset = Customer.objects.filter(is_active=True)
 
         if search:
             queryset = queryset.filter(
@@ -21,21 +20,15 @@ class CustomerRepository:
 
     @staticmethod
     def get_by_id(customer_id):
-        return Customer.objects.filter(id=customer_id).first()
+        return Customer.objects.filter(
+            id=customer_id,
+            is_active=True
+        ).first()
 
     @staticmethod
     def create(data):
         return Customer.objects.create(**data)
 
-        return queryset
-
-    @staticmethod
-    def get_by_id(customer_id):
-        return Customer.objects.filter(id=customer_id).first()
-
-    @staticmethod
-    def create(data):
-        return Customer.objects.create(**data)
 
     @staticmethod
     def update(customer, data):
@@ -47,14 +40,15 @@ class CustomerRepository:
 
     @staticmethod
     def delete(customer):
-        customer.delete()
+        customer.is_active = False
+        customer.save(update_fields=["is_active"])
 
 
 class SupplierRepository:
 
     @staticmethod
     def get_all(search=None):
-        queryset = Supplier.objects.all()
+        queryset = Supplier.objects.filter(is_active=True)
 
         if search:
             queryset = queryset.filter(
@@ -68,7 +62,10 @@ class SupplierRepository:
 
     @staticmethod
     def get_by_id(supplier_id):
-        return Supplier.objects.filter(id=supplier_id).first()
+        return Supplier.objects.filter(
+            id=supplier_id,
+            is_active=True
+        ).first()
 
     @staticmethod
     def create(data):
@@ -84,4 +81,5 @@ class SupplierRepository:
 
     @staticmethod
     def delete(supplier):
-        supplier.delete()
+        supplier.is_active = False
+        supplier.save(update_fields=["is_active"])

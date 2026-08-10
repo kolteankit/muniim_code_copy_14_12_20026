@@ -28,11 +28,25 @@ class CatalogTests(TestCase):
         self.assertNotIn('Toys', names)
 
     def test_product_current_stock_defaults_to_zero_and_is_readonly(self):
-        cat = self.client.post('/api/catalog/categories/', {"name": "Electronics"}).data
-        unit = self.client.post('/api/catalog/units/', {"name": "Piece", "symbol": "PCS"}).data
+        cat = self.client.post(
+            '/api/catalog/categories/',
+            {"name": "Electronics"}
+        ).data
+
+        unit = self.client.post(
+            '/api/catalog/units/',
+            {"name": "Piece", "symbol": "PCS"}
+        ).data
+
         resp = self.client.post('/api/catalog/products/', {
-            "name": "Phone", "sku": "PH-001", "category": cat['id'], "unit": unit['id'],
-            "purchase_price": 100, "selling_price": 150, "current_stock": 999
+            "name": "Phone",
+            "sku": "PH-001",
+            "category": cat['id'],
+            "unit": unit['id'],
+            "purchase_price": 100,
+            "selling_price": 150,
+            "current_stock": 999
         })
+
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(resp.data['current_stock'], 0)  # 999 must be ignored
+        self.assertEqual(resp.data['current_stock'], 0)

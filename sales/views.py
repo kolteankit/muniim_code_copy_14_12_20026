@@ -6,6 +6,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from drf_spectacular.utils import extend_schema
+from rest_framework.exceptions import ValidationError
 
 from .serializers import (
     InvoiceSerializer,
@@ -28,8 +29,17 @@ class InvoiceListCreateAPIView(APIView):
 
         search = request.query_params.get("search")
 
-        page = int(request.query_params.get("page", 1))
-        page_size = int(request.query_params.get("page_size", 10))
+        try:
+            page = int(request.query_params.get("page", 1))
+            page_size = int(request.query_params.get("page_size", 10))
+
+            if page < 1 or page_size < 1:
+                raise ValueError
+
+        except ValueError:
+            raise ValidationError({
+                "message": "page and page_size must be positive integers."
+            })
 
         invoices = InvoiceService.get_all_invoices(search)
 
@@ -144,7 +154,6 @@ class InvoiceDetailAPIView(APIView):
         InvoiceService.delete_invoice(invoice)
 
         return Response(
-            {"message": "Invoice deleted successfully."},
             status=status.HTTP_204_NO_CONTENT
         )
 
@@ -182,8 +191,17 @@ class InvoiceItemListCreateAPIView(APIView):
 
         invoice_id = request.query_params.get("invoice_id")
 
-        page = int(request.query_params.get("page", 1))
-        page_size = int(request.query_params.get("page_size", 10))
+        try:
+            page = int(request.query_params.get("page", 1))
+            page_size = int(request.query_params.get("page_size", 10))
+
+            if page < 1 or page_size < 1:
+                raise ValueError
+
+        except ValueError:
+            raise ValidationError({
+                "message": "page and page_size must be positive integers."
+            })
 
         items = InvoiceItemService.get_all_invoice_items(
             invoice_id
@@ -220,8 +238,7 @@ class InvoiceItemListCreateAPIView(APIView):
 
             try:
                 item = InvoiceItemService.create_invoice_item(
-                    serializer.validated_data,
-                    request.user
+                    serializer.validated_data   
                 )
 
                 return Response(

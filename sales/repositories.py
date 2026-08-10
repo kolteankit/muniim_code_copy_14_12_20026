@@ -5,7 +5,7 @@ class InvoiceRepository:
 
     @staticmethod
     def get_all(search=None):
-        queryset = Invoice.objects.all().order_by("-id")
+        queryset = Invoice.objects.filter(is_active=True).order_by("-id")
 
         if search:
             queryset = queryset.filter(
@@ -17,7 +17,10 @@ class InvoiceRepository:
     @staticmethod
     def get_by_id(pk):
         try:
-            return Invoice.objects.get(pk=pk)
+            return Invoice.objects.get(
+                pk=pk,
+                is_active=True
+            )
         except Invoice.DoesNotExist:
             return None
 
@@ -35,14 +38,15 @@ class InvoiceRepository:
 
     @staticmethod
     def delete(invoice):
-        invoice.delete()
+        invoice.is_active = False
+        invoice.save(update_fields=["is_active"])
 
 
 class InvoiceItemRepository:
 
     @staticmethod
     def get_all(invoice_id=None):
-        queryset = InvoiceItem.objects.all().order_by("-id")
+        queryset = InvoiceItem.objects.filter(is_active=True).order_by("-id")
 
         if invoice_id:
             queryset = queryset.filter(
@@ -54,7 +58,10 @@ class InvoiceItemRepository:
     @staticmethod
     def get_by_id(pk):
         try:
-            return InvoiceItem.objects.get(pk=pk)
+            return InvoiceItem.objects.get(
+                pk=pk,
+                is_active=True
+            )
         except InvoiceItem.DoesNotExist:
             return None
 
@@ -72,4 +79,5 @@ class InvoiceItemRepository:
 
     @staticmethod
     def delete(item):
-        item.delete()
+        item.is_active = False
+        item.save(update_fields=["is_active"])

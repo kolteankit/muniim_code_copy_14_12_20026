@@ -3,6 +3,7 @@ from inventory.services import record_stock_movement
 
 from django.db.models import Sum
 from catalog.models import Product
+from django.db import transaction
 from .repositories import (
     PurchaseRepository,
     PurchaseItemRepository
@@ -31,7 +32,45 @@ class PurchaseService:
 
     @staticmethod
     def delete_purchase(purchase):
-        PurchaseRepository.delete(purchase)
+
+        with transaction.atomic():
+
+            items = purchase.items.filter(is_active=True)
+
+            # Lock all affected products
+            product_ids = items.values_list(
+                "product_id",
+                flat=True
+            ).distinct()
+
+            products = (
+                Product.objects
+                .select_for_update()
+                .filter(pk__in=product_ids)
+            )
+
+            products_by_id = {
+                product.id: product
+                for product in products
+            }
+
+            # Reverse stock added by this purchase
+            for item in items:
+
+                product = products_by_id[item.product_id]
+
+                product.current_stock -= item.quantity
+
+                product.save(
+                    update_fields=["current_stock"]
+                )
+
+            # Soft delete all purchase items
+            for item in items:
+                PurchaseItemRepository.delete(item)
+
+            # Soft delete purchase
+            PurchaseRepository.delete(purchase)
 
     @staticmethod
     def recalculate_total(purchase):
@@ -51,73 +90,186 @@ class PurchaseItemService:
     def get_purchase_item(pk):
         return PurchaseItemRepository.get_by_id(pk)
 
-    
     @staticmethod
     def create_purchase_item(data):
 
-        data["subtotal"] = (
-            data["quantity"] * data["unit_price"]
-        )
+        with transaction.atomic():
 
-        purchase_item = PurchaseItemRepository.create(data)
+            product = (
+                Product.objects
+                .select_for_update()
+                .get(pk=data["product"].pk)
+            )
 
-        # Increase Stock
-        product = purchase_item.product
-        product.current_stock += purchase_item.quantity
-        product.save()
+            quantity = data["quantity"]
 
-        # Update Purchase Total
-        PurchaseItemService.update_purchase_total(
-            purchase_item.purchase
-        )
+            data["product"] = product
 
-        return purchase_item
+            data["subtotal"] = (
+                quantity * data["unit_price"]
+            )
 
-    ## helper function
+            purchase_item = PurchaseItemRepository.create(data)
+
+            product.current_stock += quantity
+            product.save(update_fields=["current_stock"])
+
+            PurchaseItemService.update_purchase_total(
+                purchase_item.purchase
+            )
+
+            return purchase_item
+
     @staticmethod
     def update_purchase_total(purchase):
-        total = purchase.items.aggregate(
-            total=Sum("subtotal")
+
+        total = (
+            purchase.items
+            .filter(is_active=True)
+            .aggregate(total=Sum("subtotal"))
         )["total"] or 0
 
         purchase.total_amount = total
-        purchase.save()
+        purchase.save(update_fields=["total_amount"])
 
-   
-    
     @staticmethod
     def update_purchase_item(item, data):
 
-        old_quantity = item.quantity
+        with transaction.atomic():
 
-        quantity = data.get("quantity", item.quantity)
-        unit_price = data.get("unit_price", item.unit_price)
+            old_product_id = item.product_id
+            old_quantity = item.quantity
 
-        data["subtotal"] = quantity * unit_price
+            quantity = data.get(
+                "quantity",
+                item.quantity
+            )
 
-        item = PurchaseItemRepository.update(item, data)
+            unit_price = data.get(
+                "unit_price",
+                item.unit_price
+            )
 
-        difference = item.quantity - old_quantity
+            new_product_id = data.get(
+                "product",
+                item.product
+            ).pk
 
-        product = item.product
-        product.current_stock += difference
-        product.save()
+            # Product changed
+            if old_product_id != new_product_id:
 
-        PurchaseItemService.update_purchase_total(item.purchase)
+                product_ids = sorted([
+                    old_product_id,
+                    new_product_id
+                ])
 
-        return item
+                locked_products = (
+                    Product.objects
+                    .select_for_update()
+                    .filter(pk__in=product_ids)
+                )
+
+                products_by_id = {
+                    product.id: product
+                    for product in locked_products
+                }
+
+                old_product = products_by_id[old_product_id]
+                new_product = products_by_id[new_product_id]
+
+                # Do not allow stock to become negative
+                if old_product.current_stock < old_quantity:
+                    raise ValueError(
+                        "Cannot change product because current stock "
+                        "is lower than the purchased quantity being reversed."
+                    )
+
+                old_product.current_stock -= old_quantity
+                old_product.save(
+                    update_fields=["current_stock"]
+                )
+
+                new_product.current_stock += quantity
+                new_product.save(
+                    update_fields=["current_stock"]
+                )
+
+                data["product"] = new_product
+
+            else:
+
+                product = (
+                    Product.objects
+                    .select_for_update()
+                    .get(pk=old_product_id)
+                )
+
+                difference = quantity - old_quantity
+
+                # Increasing purchase quantity
+                if difference > 0:
+
+                    product.current_stock += difference
+
+                # Decreasing purchase quantity
+                elif difference < 0:
+
+                    decrease = abs(difference)
+
+                    if product.current_stock < decrease:
+                        raise ValueError(
+                            "Cannot reduce purchase quantity because "
+                            "available stock is insufficient."
+                        )
+
+                    product.current_stock -= decrease
+
+                product.save(
+                    update_fields=["current_stock"]
+                )
+
+                data["product"] = product
+
+            data["subtotal"] = quantity * unit_price
+
+            item = PurchaseItemRepository.update(
+                item,
+                data
+            )
+
+            PurchaseItemService.update_purchase_total(
+                item.purchase
+            )
+
+            return item
 
     @staticmethod
     def delete_purchase_item(item):
 
-        product = item.product
-        product.current_stock -= item.quantity
-        product.save()
+        with transaction.atomic():
 
-        purchase = item.purchase
+            product = (
+                Product.objects
+                .select_for_update()
+                .get(pk=item.product_id)
+            )
 
-        PurchaseItemRepository.delete(item)
+            if product.current_stock < item.quantity:
+                raise ValueError(
+                    "Cannot delete this purchase item because "
+                    "available stock is lower than the purchased quantity."
+                )
 
-        PurchaseItemService.update_purchase_total(
-            purchase
-        )
+            product.current_stock -= item.quantity
+
+            product.save(
+                update_fields=["current_stock"]
+            )
+
+            purchase = item.purchase
+
+            PurchaseItemRepository.delete(item)
+
+            PurchaseItemService.update_purchase_total(
+                purchase
+            )
