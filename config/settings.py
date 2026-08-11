@@ -35,6 +35,9 @@ ALLOWED_HOSTS = config(
     default="localhost,127.0.0.1"
 ).split(",")
 
+if config("RENDER", default=False, cast=bool):
+    ALLOWED_HOSTS.append("muniim-backend-1.onrender.com")
+
 SECURE_SSL_REDIRECT = config(
     "SECURE_SSL_REDIRECT",
     default=False,
