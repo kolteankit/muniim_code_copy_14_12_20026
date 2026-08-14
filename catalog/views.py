@@ -29,10 +29,18 @@ class BaseAuditViewSet(viewsets.ModelViewSet):
         instance.save()
 
 class CategoryViewSet(BaseAuditViewSet):
-    queryset = Category.objects.filter(is_active=True)
+    # queryset = Category.objects.filter(is_active=True)
     serializer_class = CategorySerializer
     filter_backends = [filters.SearchFilter]
     search_fields = ['name']
+
+    def get_queryset(self):
+        return Category.objects.filter(
+            is_active=True,
+            created_by=self.request.user
+        )
+        
+    
 
 @extend_schema_view(
     list=extend_schema(tags=['Units']),
@@ -44,9 +52,14 @@ class CategoryViewSet(BaseAuditViewSet):
 )
 
 class UnitViewSet(BaseAuditViewSet):
-    queryset = Unit.objects.filter(is_active=True)
+    # queryset = Unit.objects.filter(is_active=True)
     serializer_class = UnitSerializer
 
+    def get_queryset(self):
+        return Unit.objects.filter(
+            is_active=True,
+            created_by=self.request.user
+        )
 
 @extend_schema_view(
     list=extend_schema(tags=['Products']),
@@ -58,9 +71,16 @@ class UnitViewSet(BaseAuditViewSet):
 )
 
 class ProductViewSet(BaseAuditViewSet):
-    queryset = Product.objects.filter(is_active=True).select_related('category', 'unit')
+    # queryset = Product.objects.filter(is_active=True).select_related('category', 'unit')
     serializer_class = ProductSerializer
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
     search_fields = ['name', 'sku', 'barcode']
     ordering_fields = ['name', 'selling_price', 'current_stock', 'created_at']
     ordering = ['-created_at']
+
+    def get_queryset(self):
+        return Product.objects.filter(
+            is_active=True,
+            created_by=self.request.user
+        ).select_related('category', 'unit')
+    

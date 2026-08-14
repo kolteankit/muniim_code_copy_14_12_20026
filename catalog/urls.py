@@ -2,8 +2,8 @@ from rest_framework.routers import DefaultRouter
 from .views import CategoryViewSet, UnitViewSet, ProductViewSet
 
 router = DefaultRouter()
-router.register('categories', CategoryViewSet)
-router.register('units', UnitViewSet)
-router.register('products', ProductViewSet)
+router.register('categories', CategoryViewSet, basename='category')
+router.register('units', UnitViewSet, basename='unit')
+router.register('products', ProductViewSet, basename='product')
 
 urlpatterns = router.urls
