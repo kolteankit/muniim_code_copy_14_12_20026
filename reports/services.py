@@ -1,12 +1,13 @@
 from .repositories import ReportRepository
 from datetime import date
 
+
 class ReportService:
 
     @staticmethod
-    def get_todays_sales_report():
+    def get_todays_sales_report(user):
 
-        invoices = ReportRepository.get_todays_sales()
+        invoices = ReportRepository.get_todays_sales(user)
 
         total_sales = sum(
             invoice.total_amount
@@ -22,9 +23,9 @@ class ReportService:
         }
 
     @staticmethod
-    def get_monthly_sales_report():
+    def get_monthly_sales_report(user):
 
-        invoices = ReportRepository.get_monthly_sales()
+        invoices = ReportRepository.get_monthly_sales(user)
 
         total_sales = sum(
             invoice.total_amount
@@ -44,9 +45,9 @@ class ReportService:
         }
 
     @staticmethod
-    def get_top_selling_products_report():
+    def get_top_selling_products_report(user):
 
-        products = ReportRepository.get_top_selling_products()
+        products = ReportRepository.get_top_selling_products(user)
 
         return {
             "total_products": len(products),
@@ -54,9 +55,9 @@ class ReportService:
         }
 
     @staticmethod
-    def get_stock_report():
+    def get_stock_report(user):
 
-        products = ReportRepository.get_stock_report()
+        products = ReportRepository.get_stock_report(user)
 
         return {
             "total_products": products.count(),
@@ -64,9 +65,9 @@ class ReportService:
         }
 
     @staticmethod
-    def get_dashboard_summary():
+    def get_dashboard_summary(user):
 
-        data = ReportRepository.get_dashboard_summary()
+        data = ReportRepository.get_dashboard_summary(user)
 
         total_sales = sum(
             invoice.total_amount
@@ -81,9 +82,9 @@ class ReportService:
         }
 
     @staticmethod
-    def get_recent_invoices_report():
+    def get_recent_invoices_report(user):
 
-        invoices = ReportRepository.get_recent_invoices()
+        invoices = ReportRepository.get_recent_invoices(user)
 
         return {
             "total_invoices": invoices.count(),

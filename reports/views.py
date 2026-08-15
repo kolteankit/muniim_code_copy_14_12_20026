@@ -9,13 +9,16 @@ from .serializers import (
     StockReportSerializer,
 )
 
+
 class TodaySalesReportAPIView(APIView):
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
 
-        report = ReportService.get_todays_sales_report()
+        report = ReportService.get_todays_sales_report(
+            request.user
+        )
 
         serializer = TodaySalesInvoiceSerializer(
             report["invoices"],
@@ -35,7 +38,9 @@ class MonthlySalesReportAPIView(APIView):
 
     def get(self, request):
 
-        report = ReportService.get_monthly_sales_report()
+        report = ReportService.get_monthly_sales_report(
+            request.user
+        )
 
         serializer = TodaySalesInvoiceSerializer(
             report["invoices"],
@@ -50,13 +55,16 @@ class MonthlySalesReportAPIView(APIView):
             "invoices": serializer.data
         })
 
+
 class TopSellingProductsReportAPIView(APIView):
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
 
-        report = ReportService.get_top_selling_products_report()
+        report = ReportService.get_top_selling_products_report(
+            request.user
+        )
 
         serializer = TopSellingProductSerializer(
             report["products"],
@@ -68,13 +76,16 @@ class TopSellingProductsReportAPIView(APIView):
             "products": serializer.data,
         })
 
+
 class StockReportAPIView(APIView):
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
 
-        report = ReportService.get_stock_report()
+        report = ReportService.get_stock_report(
+            request.user
+        )
 
         serializer = StockReportSerializer(
             report["products"],
@@ -86,24 +97,29 @@ class StockReportAPIView(APIView):
             "products": serializer.data,
         })
 
+
 class DashboardSummaryAPIView(APIView):
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
 
-        summary = ReportService.get_dashboard_summary()
+        summary = ReportService.get_dashboard_summary(
+            request.user
+        )
 
         return Response(summary)
 
-    
+
 class RecentInvoicesReportAPIView(APIView):
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
 
-        report = ReportService.get_recent_invoices_report()
+        report = ReportService.get_recent_invoices_report(
+            request.user
+        )
 
         serializer = TodaySalesInvoiceSerializer(
             report["invoices"],
@@ -114,4 +130,3 @@ class RecentInvoicesReportAPIView(APIView):
             "total_invoices": report["total_invoices"],
             "invoices": serializer.data,
         })
-
