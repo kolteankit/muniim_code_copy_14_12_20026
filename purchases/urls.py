@@ -3,6 +3,7 @@ from django.urls import path
 from .views import (
     PurchaseListCreateAPIView,
     PurchaseDetailAPIView,
+    PurchasePDFAPIView,
     PurchaseItemListCreateAPIView,
     PurchaseItemDetailAPIView,
 )
@@ -20,6 +21,13 @@ urlpatterns = [
         "purchases/<int:pk>/",
         PurchaseDetailAPIView.as_view(),
         name="purchase-detail",
+    ),
+
+    # Purchase PDF APIs
+    path(
+        "purchases/<int:pk>/pdf/",
+        PurchasePDFAPIView.as_view(),
+        name="purchase-pdf",
     ),
 
     # Purchase Item APIs

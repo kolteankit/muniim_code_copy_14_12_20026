@@ -9,8 +9,116 @@ from .repositories import (
     PurchaseItemRepository
 )
 
+from io import BytesIO
+from reportlab.pdfgen import canvas
 
 class PurchaseService:
+
+    @staticmethod
+    def generate_purchase_pdf(purchase):
+        buffer = BytesIO()
+
+        pdf = canvas.Canvas(buffer)
+        pdf.setTitle(f"Purchase-{purchase.purchase_number}")
+
+        y = 800
+
+        pdf.setFont("Helvetica-Bold", 16)
+        pdf.drawString(200, y, "MINI ERP")
+
+        y -= 40
+
+        pdf.setFont("Helvetica", 12)
+
+        pdf.drawString(
+            50,
+            y,
+            f"Purchase Number : {purchase.purchase_number}"
+        )
+
+        y -= 20
+
+        pdf.drawString(
+            50,
+            y,
+            f"Purchase Date : {purchase.purchase_date}"
+        )
+
+        y -= 20
+
+        pdf.drawString(
+            50,
+            y,
+            f"Supplier : {purchase.supplier.name}"
+        )
+
+        y -= 40
+
+        pdf.setFont("Helvetica-Bold", 12)
+
+        pdf.drawString(50, y, "Product")
+        pdf.drawString(250, y, "Qty")
+        pdf.drawString(320, y, "Price")
+        pdf.drawString(420, y, "Subtotal")
+
+        y -= 20
+
+        pdf.setFont("Helvetica", 12)
+
+        for item in purchase.items.filter(is_active=True):
+
+            pdf.drawString(
+                50,
+                y,
+                item.product.name
+            )
+
+            pdf.drawString(
+                250,
+                y,
+                str(item.quantity)
+            )
+
+            pdf.drawString(
+                320,
+                y,
+                str(item.unit_price)
+            )
+
+            pdf.drawString(
+                420,
+                y,
+                str(item.subtotal)
+            )
+
+            y -= 20
+
+        y -= 20
+
+        pdf.setFont("Helvetica-Bold", 12)
+
+        pdf.drawString(
+            320,
+            y,
+            f"Grand Total : {purchase.total_amount}"
+        )
+
+        y -= 30
+
+        if purchase.remarks:
+            pdf.setFont("Helvetica", 12)
+            pdf.drawString(
+                50,
+                y,
+                f"Remarks : {purchase.remarks}"
+            )
+
+        pdf.showPage()
+        pdf.save()
+
+        buffer.seek(0)
+
+        return buffer
 
     @staticmethod
     def get_all_purchases(search=None):

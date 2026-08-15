@@ -6,6 +6,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from drf_spectacular.utils import extend_schema
 from rest_framework.exceptions import ValidationError
+from django.http import FileResponse
 
 from .serializers import (
     PurchaseSerializer,
@@ -162,6 +163,31 @@ class PurchaseDetailAPIView(APIView):
 
         return Response(
             status=status.HTTP_204_NO_CONTENT
+        )
+
+
+# =========================
+# Purchase PDF APIs
+# =========================
+
+class PurchasePDFAPIView(APIView):
+
+    def get(self, request, pk):
+
+        purchase = PurchaseService.get_purchase(pk)
+
+        if not purchase:
+            return Response(
+                {"message": "Purchase not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        pdf = PurchaseService.generate_purchase_pdf(purchase)
+
+        return FileResponse(
+            pdf,
+            as_attachment=True,
+            filename=f"Purchase_{purchase.purchase_number}.pdf"
         )
 
 class PurchaseItemListCreateAPIView(APIView):
