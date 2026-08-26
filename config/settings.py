@@ -202,8 +202,9 @@ REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': (
         'rest_framework.permissions.IsAuthenticated',
     ),
+    # Increase the throttle rate for login attempts to 100 per minute
     'DEFAULT_THROTTLE_RATES': {
-        'login': '5/minute',
+        'login': '100/minute',
     },
     'EXCEPTION_HANDLER': 'core.exceptions.custom_exception_handler',
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
