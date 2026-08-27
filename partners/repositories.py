@@ -5,8 +5,8 @@ from django.db.models import Q
 class CustomerRepository:
 
     @staticmethod
-    def get_all(search=None):
-        queryset = Customer.objects.filter(is_active=True)
+    def get_all(user,search=None):
+        queryset = Customer.objects.filter(is_active=True,created_by=user)
 
         if search:
             queryset = queryset.filter(
@@ -19,19 +19,20 @@ class CustomerRepository:
         return queryset
 
     @staticmethod
-    def get_by_id(customer_id):
+    def get_by_id(user,customer_id):
         return Customer.objects.filter(
             id=customer_id,
-            is_active=True
+            is_active=True,
+            created_by=user
         ).first()
 
     @staticmethod
-    def create(data):
-        return Customer.objects.create(**data)
+    def create(data,user):
+        return Customer.objects.create(**data,created_by=user)
 
 
     @staticmethod
-    def update(customer, data):
+    def update(customer, data  ):
         for key, value in data.items():
             setattr(customer, key, value)
 
@@ -41,14 +42,17 @@ class CustomerRepository:
     @staticmethod
     def delete(customer):
         customer.is_active = False
-        customer.save(update_fields=["is_active"])
+        customer.save(update_fields=["is_active"] )
 
 
 class SupplierRepository:
 
     @staticmethod
-    def get_all(search=None):
-        queryset = Supplier.objects.filter(is_active=True)
+    def get_all(user, search=None):
+        queryset = Supplier.objects.filter(
+            is_active=True,
+            created_by=user
+        )
 
         if search:
             queryset = queryset.filter(
@@ -61,15 +65,19 @@ class SupplierRepository:
         return queryset
 
     @staticmethod
-    def get_by_id(supplier_id):
+    def get_by_id(supplier_id, user):
         return Supplier.objects.filter(
             id=supplier_id,
-            is_active=True
+            is_active=True,
+            created_by=user
         ).first()
 
     @staticmethod
-    def create(data):
-        return Supplier.objects.create(**data)
+    def create(data, user):
+        return Supplier.objects.create(
+            **data,
+            created_by=user
+        )
 
     @staticmethod
     def update(supplier, data):

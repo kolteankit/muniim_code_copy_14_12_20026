@@ -39,7 +39,7 @@ class CustomerListCreateAPIView(APIView):
                 "message": "page and page_size must be positive integers."
             })
 
-        customers = CustomerService.get_all_customers(search)
+        customers = CustomerService.get_all_customers(request.user,search)
 
         paginator = Paginator(customers, page_size)
         page_obj = paginator.get_page(page)
@@ -64,7 +64,7 @@ class CustomerListCreateAPIView(APIView):
         serializer = CustomerSerializer(data=request.data)
 
         if serializer.is_valid():
-            customer = CustomerService.create_customer(serializer.validated_data)
+            customer = CustomerService.create_customer(serializer.validated_data,request.user)
             return Response(
                 CustomerSerializer(customer).data,
                 status=status.HTTP_201_CREATED
@@ -80,7 +80,7 @@ class CustomerDetailAPIView(APIView):
 
     def get(self, request, pk):
 
-        customer = CustomerService.get_customer(pk)
+        customer = CustomerService.get_customer(pk,request.user)
 
         if not customer:
             return Response(
@@ -97,7 +97,7 @@ class CustomerDetailAPIView(APIView):
 
     def put(self, request, pk):
 
-        customer = CustomerService.get_customer(pk)
+        customer = CustomerService.get_customer(pk,request.user)
 
         if not customer:
             return Response(
@@ -128,7 +128,7 @@ class CustomerDetailAPIView(APIView):
 
     def delete(self, request, pk):
 
-        customer = CustomerService.get_customer(pk)
+        customer = CustomerService.get_customer(pk,request.user)
 
         if not customer:
             return Response(
@@ -177,7 +177,10 @@ class SupplierListCreateAPIView(APIView):
                 "message": "page and page_size must be positive integers."
             })
 
-        suppliers = SupplierService.get_all_suppliers(search)
+        suppliers = SupplierService.get_all_suppliers(
+            request.user,
+            search 
+        )
 
         paginator = Paginator(suppliers, page_size)
         page_obj = paginator.get_page(page)
@@ -200,7 +203,9 @@ class SupplierListCreateAPIView(APIView):
         serializer = SupplierSerializer(data=request.data)
 
         if serializer.is_valid():
-            supplier = SupplierService.create_supplier(serializer.validated_data)
+            supplier = SupplierService.create_supplier(serializer.validated_data ,
+            request.user
+            )
 
             return Response(
                 SupplierSerializer(supplier).data,
@@ -217,7 +222,7 @@ class SupplierDetailAPIView(APIView):
 
     def get(self, request, pk):
 
-        supplier = SupplierService.get_supplier(pk)
+        supplier = SupplierService.get_supplier(pk, request.user)
 
         if not supplier:
             return Response(
@@ -235,7 +240,7 @@ class SupplierDetailAPIView(APIView):
 
     def put(self, request, pk):
 
-        supplier = SupplierService.get_supplier(pk)
+        supplier = SupplierService.get_supplier(pk, request.user)
 
         if not supplier:
             return Response(
@@ -272,7 +277,7 @@ class SupplierDetailAPIView(APIView):
 
     def delete(self, request, pk):
 
-        supplier = SupplierService.get_supplier(pk)
+        supplier = SupplierService.get_supplier(pk,request.user)
 
         if not supplier:
             return Response(
