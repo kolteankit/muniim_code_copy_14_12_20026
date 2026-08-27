@@ -19,7 +19,7 @@ class CustomerRepository:
         return queryset
 
     @staticmethod
-    def get_by_id(user,customer_id):
+    def get_by_id(customer_id,user):
         return Customer.objects.filter(
             id=customer_id,
             is_active=True,

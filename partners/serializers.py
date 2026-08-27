@@ -8,6 +8,7 @@ class CustomerSerializer(serializers.ModelSerializer):
         fields = "__all__"
         read_only_fields = [
             "id",
+            "created_by",
             "is_active",
             "created_at",
             "updated_at",
@@ -41,6 +42,7 @@ class SupplierSerializer(serializers.ModelSerializer):
         fields = "__all__"
         read_only_fields = [
             "id",
+            "created_by",
             "is_active",
             "created_at",
             "updated_at",
