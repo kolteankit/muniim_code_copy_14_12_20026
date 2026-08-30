@@ -5,6 +5,27 @@ from django.conf import settings
 from django.db import migrations, models
 
 
+def populate_created_by(apps, schema_editor):
+    Customer = apps.get_model("partners", "Customer")
+    Supplier = apps.get_model("partners", "Supplier")
+    User = apps.get_model("accounts", "User")
+
+    null_customers = Customer.objects.filter(created_by__isnull=True)
+    null_suppliers = Supplier.objects.filter(created_by__isnull=True)
+
+    if null_customers.exists() or null_suppliers.exists():
+        # Find a valid user
+        user = User.objects.filter(is_active=True).first() or User.objects.first()
+        if not user:
+            raise ValueError(
+                "Cannot perform migration. Existing Customer/Supplier records have NULL 'created_by', "
+                "but no accounts.User exists to assign them to. Please create a user first."
+            )
+        
+        null_customers.update(created_by=user)
+        null_suppliers.update(created_by=user)
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -13,6 +34,7 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
+        migrations.RunPython(populate_created_by, reverse_code=migrations.RunPython.noop),
         migrations.AlterField(
             model_name="customer",
             name="created_by",
@@ -32,3 +54,4 @@ class Migration(migrations.Migration):
             ),
         ),
     ]
+
