@@ -121,12 +121,12 @@ class PurchaseService:
         return buffer
 
     @staticmethod
-    def get_all_purchases(search=None):
-        return PurchaseRepository.get_all(search)
+    def get_all_purchases(user=None, search=None):
+        return PurchaseRepository.get_all(user, search)
 
     @staticmethod
-    def get_purchase(pk):
-        return PurchaseRepository.get_by_id(pk)
+    def get_purchase(pk, user=None):
+        return PurchaseRepository.get_by_id(pk, user)
 
     @staticmethod
     def create_purchase(data, user=None):
@@ -191,17 +191,21 @@ class PurchaseService:
 class PurchaseItemService:
 
     @staticmethod
-    def get_all_purchase_items(purchase_id=None):
-        return PurchaseItemRepository.get_all(purchase_id)
+    def get_all_purchase_items(user=None, purchase_id=None):
+        return PurchaseItemRepository.get_all(user, purchase_id)
 
     @staticmethod
-    def get_purchase_item(pk):
-        return PurchaseItemRepository.get_by_id(pk)
+    def get_purchase_item(pk, user=None):
+        return PurchaseItemRepository.get_by_id(pk, user)
 
     @staticmethod
-    def create_purchase_item(data):
+    def create_purchase_item(data, user=None):
 
         with transaction.atomic():
+            if user:
+                data["created_by"] = user
+            else:
+                user = data.get("created_by") or (data.get("purchase").created_by if data.get("purchase") else None)
 
             product = (
                 Product.objects
@@ -225,7 +229,7 @@ class PurchaseItemService:
              transaction_type="IN",
              reference_type="purchase",
              reference_id=purchase_item.purchase_id,
-             user=data.get("created_by")
+             user=user
            )
 
             PurchaseItemService.update_purchase_total(

@@ -9,8 +9,10 @@ class StockMovementSerializer(serializers.Serializer):
     remarks = serializers.CharField(required=False, allow_blank=True, default='')
 
     def validate_product_id(self, value):
-        if not Product.objects.filter(id=value, is_active=True).exists():
-            raise serializers.ValidationError("Product does not exist or is inactive.")
+        request = self.context.get("request")
+        user_filter = {"created_by": request.user} if request and request.user.is_authenticated else {}
+        if not Product.objects.filter(id=value, is_active=True, **user_filter).exists():
+            raise serializers.ValidationError("Product does not exist, is inactive, or access is denied.")
         return value
 
 class StockTransactionSerializer(serializers.ModelSerializer):
@@ -50,3 +52,10 @@ class StockAdjustmentSerializer(serializers.Serializer):
         allow_blank=True,
         default="Manual adjustment"
     )
+
+    def validate_product_id(self, value):
+        request = self.context.get("request")
+        user_filter = {"created_by": request.user} if request and request.user.is_authenticated else {}
+        if not Product.objects.filter(id=value, is_active=True, **user_filter).exists():
+            raise serializers.ValidationError("Product does not exist, is inactive, or access is denied.")
+        return value

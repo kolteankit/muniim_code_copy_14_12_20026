@@ -41,14 +41,15 @@ class InvoiceListCreateAPIView(APIView):
                 "message": "page and page_size must be positive integers."
             })
 
-        invoices = InvoiceService.get_all_invoices(search)
+        invoices = InvoiceService.get_all_invoices(request.user, search)
 
         paginator = Paginator(invoices, page_size)
         page_obj = paginator.get_page(page)
 
         serializer = InvoiceSerializer(
             page_obj.object_list,
-            many=True
+            many=True,
+            context={"request": request}
         )
 
         return Response({
@@ -69,7 +70,8 @@ class InvoiceListCreateAPIView(APIView):
     def post(self, request):
 
         serializer = InvoiceSerializer(
-            data=request.data
+            data=request.data,
+            context={"request": request}
         )
 
         if serializer.is_valid():
@@ -80,7 +82,7 @@ class InvoiceListCreateAPIView(APIView):
             )
 
             return Response(
-                InvoiceSerializer(invoice).data,
+                InvoiceSerializer(invoice, context={"request": request}).data,
                 status=status.HTTP_201_CREATED
             )
 
@@ -94,7 +96,7 @@ class InvoiceDetailAPIView(APIView):
 
     def get(self, request, pk):
 
-        invoice = InvoiceService.get_invoice(pk)
+        invoice = InvoiceService.get_invoice(pk, request.user)
 
         if not invoice:
             return Response(
@@ -102,7 +104,7 @@ class InvoiceDetailAPIView(APIView):
                 status=status.HTTP_404_NOT_FOUND
             )
 
-        serializer = InvoiceSerializer(invoice)
+        serializer = InvoiceSerializer(invoice, context={"request": request})
 
         return Response(serializer.data)
 
@@ -112,7 +114,7 @@ class InvoiceDetailAPIView(APIView):
     )
     def put(self, request, pk):
 
-        invoice = InvoiceService.get_invoice(pk)
+        invoice = InvoiceService.get_invoice(pk, request.user)
 
         if not invoice:
             return Response(
@@ -122,7 +124,8 @@ class InvoiceDetailAPIView(APIView):
 
         serializer = InvoiceSerializer(
             invoice,
-            data=request.data
+            data=request.data,
+            context={"request": request}
         )
 
         if serializer.is_valid():
@@ -133,7 +136,44 @@ class InvoiceDetailAPIView(APIView):
             )
 
             return Response(
-                InvoiceSerializer(invoice).data
+                InvoiceSerializer(invoice, context={"request": request}).data
+            )
+
+        return Response(
+            serializer.errors,
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    @extend_schema(
+        request=InvoiceSerializer,
+        responses=InvoiceSerializer
+    )
+    def patch(self, request, pk):
+
+        invoice = InvoiceService.get_invoice(pk, request.user)
+
+        if not invoice:
+            return Response(
+                {"message": "Invoice not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        serializer = InvoiceSerializer(
+            invoice,
+            data=request.data,
+            partial=True,
+            context={"request": request}
+        )
+
+        if serializer.is_valid():
+
+            invoice = InvoiceService.update_invoice(
+                invoice,
+                serializer.validated_data
+            )
+
+            return Response(
+                InvoiceSerializer(invoice, context={"request": request}).data
             )
 
         return Response(
@@ -143,7 +183,7 @@ class InvoiceDetailAPIView(APIView):
 
     def delete(self, request, pk):
 
-        invoice = InvoiceService.get_invoice(pk)
+        invoice = InvoiceService.get_invoice(pk, request.user)
 
         if not invoice:
             return Response(
@@ -164,7 +204,7 @@ class InvoicePDFAPIView(APIView):
 
     def get(self, request, pk):
 
-        invoice = InvoiceService.get_invoice(pk)
+        invoice = InvoiceService.get_invoice(pk, request.user)
 
         if not invoice:
             return Response(
@@ -204,6 +244,7 @@ class InvoiceItemListCreateAPIView(APIView):
             })
 
         items = InvoiceItemService.get_all_invoice_items(
+            request.user,
             invoice_id
         )
 
@@ -212,7 +253,8 @@ class InvoiceItemListCreateAPIView(APIView):
 
         serializer = InvoiceItemSerializer(
             page_obj.object_list,
-            many=True
+            many=True,
+            context={"request": request}
         )
 
         return Response({
@@ -232,17 +274,21 @@ class InvoiceItemListCreateAPIView(APIView):
     )
     def post(self, request):
 
-        serializer = InvoiceItemSerializer(data=request.data)
+        serializer = InvoiceItemSerializer(
+            data=request.data,
+            context={"request": request}
+        )
 
         if serializer.is_valid():
 
             try:
                 item = InvoiceItemService.create_invoice_item(
-                    serializer.validated_data   
+                    serializer.validated_data,
+                    user=request.user
                 )
 
                 return Response(
-                    InvoiceItemSerializer(item).data,
+                    InvoiceItemSerializer(item, context={"request": request}).data,
                     status=status.HTTP_201_CREATED
                 )
 
@@ -263,7 +309,7 @@ class InvoiceItemDetailAPIView(APIView):
 
     def get(self, request, pk):
 
-        item = InvoiceItemService.get_invoice_item(pk)
+        item = InvoiceItemService.get_invoice_item(pk, request.user)
 
         if not item:
             return Response(
@@ -271,7 +317,7 @@ class InvoiceItemDetailAPIView(APIView):
                 status=status.HTTP_404_NOT_FOUND
             )
 
-        serializer = InvoiceItemSerializer(item)
+        serializer = InvoiceItemSerializer(item, context={"request": request})
 
         return Response(serializer.data)
 
@@ -281,7 +327,7 @@ class InvoiceItemDetailAPIView(APIView):
     )
     def put(self, request, pk):
 
-        item = InvoiceItemService.get_invoice_item(pk)
+        item = InvoiceItemService.get_invoice_item(pk, request.user)
 
         if not item:
             return Response(
@@ -291,7 +337,8 @@ class InvoiceItemDetailAPIView(APIView):
 
         serializer = InvoiceItemSerializer(
             item,
-            data=request.data
+            data=request.data,
+            context={"request": request}
         )
 
         if serializer.is_valid():
@@ -304,7 +351,53 @@ class InvoiceItemDetailAPIView(APIView):
             )
 
                 return Response(
-                    InvoiceItemSerializer(item).data
+                    InvoiceItemSerializer(item, context={"request": request}).data
+                )
+
+            except ValueError as e:
+
+                return Response(
+                    {"message": str(e)},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+        return Response(
+            serializer.errors,
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    @extend_schema(
+        request=InvoiceItemSerializer,
+        responses=InvoiceItemSerializer
+    )
+    def patch(self, request, pk):
+
+        item = InvoiceItemService.get_invoice_item(pk, request.user)
+
+        if not item:
+            return Response(
+                {"message": "Invoice item not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        serializer = InvoiceItemSerializer(
+            item,
+            data=request.data,
+            partial=True,
+            context={"request": request}
+        )
+
+        if serializer.is_valid():
+
+            try:
+
+                item = InvoiceItemService.update_invoice_item(
+                    item,
+                    serializer.validated_data
+                )
+
+                return Response(
+                    InvoiceItemSerializer(item, context={"request": request}).data
                 )
 
             except ValueError as e:
@@ -321,7 +414,7 @@ class InvoiceItemDetailAPIView(APIView):
 
     def delete(self, request, pk):
 
-        item = InvoiceItemService.get_invoice_item(pk)
+        item = InvoiceItemService.get_invoice_item(pk, request.user)
 
         if not item:
             return Response(

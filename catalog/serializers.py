@@ -33,3 +33,17 @@ class ProductSerializer(serializers.ModelSerializer):
         model = Product
         fields = '__all__'
         read_only_fields = ['current_stock','is_active', 'created_by', 'updated_by']
+
+    def validate_category(self, value):
+        request = self.context.get("request")
+        if request and request.user.is_authenticated:
+            if value.created_by != request.user:
+                raise serializers.ValidationError("You cannot use another user's category.")
+        return value
+
+    def validate_unit(self, value):
+        request = self.context.get("request")
+        if request and request.user.is_authenticated:
+            if value.created_by != request.user:
+                raise serializers.ValidationError("You cannot use another user's unit.")
+        return value

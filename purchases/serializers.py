@@ -27,6 +27,13 @@ class PurchaseSerializer(serializers.ModelSerializer):
 
         return value
 
+    def validate_supplier(self, value):
+        request = self.context.get("request")
+        if request and request.user.is_authenticated:
+            if value.created_by != request.user:
+                raise serializers.ValidationError("You cannot use another user's supplier.")
+        return value
+
 
 class PurchaseItemSerializer(serializers.ModelSerializer):
 
@@ -41,6 +48,20 @@ class PurchaseItemSerializer(serializers.ModelSerializer):
             "updated_at",
             "is_active",
         ]
+
+    def validate_purchase(self, value):
+        request = self.context.get("request")
+        if request and request.user.is_authenticated:
+            if value.created_by != request.user:
+                raise serializers.ValidationError("You cannot use another user's purchase.")
+        return value
+
+    def validate_product(self, value):
+        request = self.context.get("request")
+        if request and request.user.is_authenticated:
+            if value.created_by != request.user:
+                raise serializers.ValidationError("You cannot use another user's product.")
+        return value
 
     def validate_quantity(self, value):
         if value <= 0:

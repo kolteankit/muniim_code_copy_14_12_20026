@@ -19,7 +19,7 @@ from .models import StockTransaction
 @extend_schema(tags=['Inventory'])
 class StockInView(APIView):
     def post(self, request):
-        serializer = StockMovementSerializer(data=request.data)
+        serializer = StockMovementSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
         try:
             txn = record_stock_movement(
@@ -39,7 +39,7 @@ class StockInView(APIView):
 @extend_schema(tags=['Inventory'])
 class StockOutView(APIView):
     def post(self, request):
-        serializer = StockMovementSerializer(data=request.data)
+        serializer = StockMovementSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
         try:
             txn = record_stock_movement(
@@ -58,7 +58,7 @@ class StockOutView(APIView):
 @extend_schema(tags=['Inventory'])
 class CurrentStockView(APIView):
     def get(self, request):
-        products = Product.objects.filter(is_active=True)
+        products = Product.objects.filter(is_active=True, created_by=request.user)
         data = ProductStockSerializer(products, many=True).data
         return Response({"success": True, "data": data})
 
@@ -71,7 +71,7 @@ class CurrentStockView(APIView):
 class StockAdjustmentView(APIView):
     """Manual correction — e.g. after physical stock count."""
     def post(self, request):
-        serializer = StockAdjustmentSerializer(data=request.data)
+        serializer = StockAdjustmentSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
 
         product_id = serializer.validated_data["product_id"]
@@ -89,7 +89,7 @@ class StockAdjustmentView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        product = Product.objects.filter(id=product_id, is_active=True).first()
+        product = Product.objects.filter(id=product_id, is_active=True, created_by=request.user).first()
         if not product:
             return Response(
                 {"success": False, "message": "Product does not exist or is inactive"},
@@ -127,11 +127,11 @@ class StockHistoryView(generics.ListAPIView):
     pagination_class = StandardResultsPagination
 
     def get_queryset(self):
-        qs = StockTransaction.objects.select_related('product').order_by('-transaction_date')
+        qs = StockTransaction.objects.filter(is_active=True, created_by=self.request.user).select_related('product').order_by('-transaction_date')
         product_id = self.request.query_params.get('product_id')
         txn_type = self.request.query_params.get('type')
         if product_id:
-            qs = qs.filter(product_id=product_id)
+            qs = qs.filter(product_id=product_id, product__created_by=self.request.user)
         if txn_type:
             qs = qs.filter(transaction_type=txn_type)
         return qs
@@ -144,5 +144,6 @@ class LowStockView(generics.ListAPIView):
     def get_queryset(self):
         return Product.objects.filter(
             is_active=True,
+            created_by=self.request.user,
             current_stock__lte=models.F('reorder_level')
         )

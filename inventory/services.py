@@ -13,7 +13,11 @@ def record_stock_movement(product_id, quantity, transaction_type, reference_type
     if quantity <= 0:
         raise ValidationError("Quantity must be greater than zero.")
 
-    product = Product.objects.select_for_update().get(id=product_id)
+    user_filter = {'created_by': user} if (user and getattr(user, 'is_authenticated', True)) else {}
+    try:
+        product = Product.objects.select_for_update().get(id=product_id, is_active=True, **user_filter)
+    except Product.DoesNotExist:
+        raise ValidationError("Product does not exist, is inactive, or access is denied.")
     opening_stock = product.current_stock
 
     if transaction_type == 'IN':

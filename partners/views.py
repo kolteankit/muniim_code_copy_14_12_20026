@@ -119,6 +119,24 @@ class CustomerDetailAPIView(APIView):
             return Response(CustomerSerializer(customer).data)
 
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+    @extend_schema(
+        request=CustomerSerializer,
+        responses=CustomerSerializer
+    )
+    def patch(self, request, pk):
+        customer = CustomerService.get_customer(pk, request.user)
+        if not customer:
+            return Response(
+                {"message": "Customer not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        serializer = CustomerSerializer(customer, data=request.data, partial=True)
+        if serializer.is_valid():
+            customer = CustomerService.update_customer(customer, serializer.validated_data)
+            return Response(CustomerSerializer(customer).data)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
     @extend_schema(
         responses={
             204: None,
@@ -264,6 +282,23 @@ class SupplierDetailAPIView(APIView):
                 SupplierSerializer(supplier).data
             )
 
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+    @extend_schema(
+        request=SupplierSerializer,
+        responses=SupplierSerializer
+    )
+    def patch(self, request, pk):
+        supplier = SupplierService.get_supplier(pk, request.user)
+        if not supplier:
+            return Response(
+                {"message": "Supplier not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        serializer = SupplierSerializer(supplier, data=request.data, partial=True)
+        if serializer.is_valid():
+            supplier = SupplierService.update_supplier(supplier, serializer.validated_data)
+            return Response(SupplierSerializer(supplier).data)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
     @extend_schema(

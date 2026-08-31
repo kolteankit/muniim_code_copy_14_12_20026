@@ -27,12 +27,14 @@ class SalesStockTests(TestCase):
         )
 
         self.category = Category.objects.create(
-            name="Electronics"
+            name="Electronics",
+            created_by=self.user
         )
 
         self.unit = Unit.objects.create(
             name="Piece",
-            symbol="PCS"
+            symbol="PCS",
+            created_by=self.user
         )
 
         self.product = Product.objects.create(
@@ -42,20 +44,23 @@ class SalesStockTests(TestCase):
             unit=self.unit,
             purchase_price=Decimal("500.00"),
             selling_price=Decimal("700.00"),
-            current_stock=20
+            current_stock=20,
+            created_by=self.user
         )
 
         self.customer = Customer.objects.create(
             name="Test Customer",
             email="customer@test.com",
             phone="9876543210",
-            address="Test Address"
+            address="Test Address",
+            created_by=self.user
         )
 
         self.invoice = Invoice.objects.create(
             invoice_number="INV-001",
             customer=self.customer,
-            invoice_date="2026-08-10"
+            invoice_date="2026-08-10",
+            created_by=self.user
         )
 
     def test_create_invoice_item_decreases_stock(self):
@@ -184,7 +189,8 @@ class SalesIntegrationTests(TestCase):
         self.customer = Customer.objects.create(
             name='Cust', phone='9999999999', email='c@test.com', gst_number='GST2',
             address='addr', city='city', state='state', pincode='452001',
-            customer_code='CUST-1'
+            customer_code='CUST-1',
+            created_by=self.user
         )
 
         

@@ -4,8 +4,11 @@ from .models import Invoice, InvoiceItem
 class InvoiceRepository:
 
     @staticmethod
-    def get_all(search=None):
+    def get_all(user=None, search=None):
         queryset = Invoice.objects.filter(is_active=True).order_by("-id")
+
+        if user and getattr(user, "is_authenticated", True):
+            queryset = queryset.filter(created_by=user)
 
         if search:
             queryset = queryset.filter(
@@ -15,14 +18,14 @@ class InvoiceRepository:
         return queryset
 
     @staticmethod
-    def get_by_id(pk):
-        try:
-            return Invoice.objects.get(
-                pk=pk,
-                is_active=True
-            )
-        except Invoice.DoesNotExist:
-            return None
+    def get_by_id(pk, user=None):
+        queryset = Invoice.objects.filter(
+            pk=pk,
+            is_active=True
+        )
+        if user and getattr(user, "is_authenticated", True):
+            queryset = queryset.filter(created_by=user)
+        return queryset.first()
 
     @staticmethod
     def create(data):
@@ -45,8 +48,11 @@ class InvoiceRepository:
 class InvoiceItemRepository:
 
     @staticmethod
-    def get_all(invoice_id=None):
+    def get_all(user=None, invoice_id=None):
         queryset = InvoiceItem.objects.filter(is_active=True).order_by("-id")
+
+        if user and getattr(user, "is_authenticated", True):
+            queryset = queryset.filter(created_by=user)
 
         if invoice_id:
             queryset = queryset.filter(
@@ -56,14 +62,14 @@ class InvoiceItemRepository:
         return queryset
 
     @staticmethod
-    def get_by_id(pk):
-        try:
-            return InvoiceItem.objects.get(
-                pk=pk,
-                is_active=True
-            )
-        except InvoiceItem.DoesNotExist:
-            return None
+    def get_by_id(pk, user=None):
+        queryset = InvoiceItem.objects.filter(
+            pk=pk,
+            is_active=True
+        )
+        if user and getattr(user, "is_authenticated", True):
+            queryset = queryset.filter(created_by=user)
+        return queryset.first()
 
     @staticmethod
     def create(data):

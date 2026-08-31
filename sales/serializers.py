@@ -24,6 +24,13 @@ class InvoiceSerializer(serializers.ModelSerializer):
             )
         return value
 
+    def validate_customer(self, value):
+        request = self.context.get("request")
+        if request and request.user.is_authenticated:
+            if value.created_by != request.user:
+                raise serializers.ValidationError("You cannot use another user's customer.")
+        return value
+
 
 class InvoiceItemSerializer(serializers.ModelSerializer):
 
@@ -38,6 +45,20 @@ class InvoiceItemSerializer(serializers.ModelSerializer):
             "is_active",
         ]
         read_only_fields = ["subtotal", *AUDIT_READ_ONLY_FIELDS]
+
+    def validate_invoice(self, value):
+        request = self.context.get("request")
+        if request and request.user.is_authenticated:
+            if value.created_by != request.user:
+                raise serializers.ValidationError("You cannot use another user's invoice.")
+        return value
+
+    def validate_product(self, value):
+        request = self.context.get("request")
+        if request and request.user.is_authenticated:
+            if value.created_by != request.user:
+                raise serializers.ValidationError("You cannot use another user's product.")
+        return value
 
     def validate_quantity(self, value):
         if value <= 0:

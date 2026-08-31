@@ -70,12 +70,12 @@ class InvoiceService:
         return buffer
 
     @staticmethod
-    def get_all_invoices(search=None):
-        return InvoiceRepository.get_all(search)
+    def get_all_invoices(user=None, search=None):
+        return InvoiceRepository.get_all(user, search)
 
     @staticmethod
-    def get_invoice(pk):
-        return InvoiceRepository.get_by_id(pk)
+    def get_invoice(pk, user=None):
+        return InvoiceRepository.get_by_id(pk, user)
 
     @staticmethod
     def create_invoice(data, user=None):
@@ -132,12 +132,12 @@ class InvoiceService:
 class InvoiceItemService:
 
     @staticmethod
-    def get_all_invoice_items(invoice_id=None):
-        return InvoiceItemRepository.get_all(invoice_id)
+    def get_all_invoice_items(user=None, invoice_id=None):
+        return InvoiceItemRepository.get_all(user, invoice_id)
 
     @staticmethod
-    def get_invoice_item(pk):
-        return InvoiceItemRepository.get_by_id(pk)
+    def get_invoice_item(pk, user=None):
+        return InvoiceItemRepository.get_by_id(pk, user)
 
     @staticmethod
     def validate_product(product):
@@ -159,9 +159,13 @@ class InvoiceItemService:
 
     
     @staticmethod
-    def create_invoice_item(data):
+    def create_invoice_item(data, user=None):
 
         with transaction.atomic():
+            if user:
+                data["created_by"] = user
+            else:
+                user = data.get("created_by") or (data.get("invoice").created_by if data.get("invoice") else None)
 
             product = (
                 Product.objects
@@ -192,7 +196,7 @@ class InvoiceItemService:
                 transaction_type="OUT",
                 reference_type="sale",
                 reference_id=invoice_item.invoice.id,
-                user=invoice_item.invoice.created_by,
+                user=user,
                 remarks=f"Stock consumed for invoice {invoice_item.invoice.invoice_number}",
             )
 

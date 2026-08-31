@@ -26,12 +26,14 @@ class PurchaseStockTests(TestCase):
         self.client.force_authenticate(user=self.user)
 
         self.category = Category.objects.create(
-            name="Electronics"
+            name="Electronics",
+            created_by=self.user
         )
 
         self.unit = Unit.objects.create(
             name="Piece",
-            symbol="PCS"
+            symbol="PCS",
+            created_by=self.user
         )
 
         self.product = Product.objects.create(
@@ -40,20 +42,23 @@ class PurchaseStockTests(TestCase):
             category=self.category,
             unit=self.unit,
             purchase_price=Decimal("500.00"),
-            selling_price=Decimal("700.00")
+            selling_price=Decimal("700.00"),
+            created_by=self.user
         )
 
         self.supplier = Supplier.objects.create(
             name="Test Supplier",
             email="supplier@test.com",
             phone="9876543210",
-            address="Test Address"
+            address="Test Address",
+            created_by=self.user
         )
 
         self.purchase = Purchase.objects.create(
             purchase_number="PUR-001",
             supplier=self.supplier,
-            purchase_date="2026-08-10"
+            purchase_date="2026-08-10",
+            created_by=self.user
         )
 
     def test_create_purchase_item_increases_stock(self):
@@ -118,10 +123,13 @@ class PurchaseIntegrationTests(TestCase):
         self.supplier = Supplier.objects.create(
             name='Sup', phone='9999999999', email='s@test.com', gst_number='GST1',
             address='addr', city='city', state='state', pincode='452001',
-            supplier_code='SUP-1'
+            supplier_code='SUP-1',
+            created_by=self.user
         )
         self.purchase = Purchase.objects.create(
-            purchase_number='PUR-001', supplier=self.supplier, purchase_date='2026-07-30')
+            purchase_number='PUR-001', supplier=self.supplier, purchase_date='2026-07-30',
+            created_by=self.user
+        )
 
     def test_purchase_item_increases_stock_and_logs_transaction(self):
         purchase = self.client.post('/api/purchases/', {

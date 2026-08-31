@@ -39,14 +39,15 @@ class PurchaseListCreateAPIView(APIView):
                 "message": "page and page_size must be positive integers."
             })
 
-        purchases = PurchaseService.get_all_purchases(search)
+        purchases = PurchaseService.get_all_purchases(request.user, search)
 
         paginator = Paginator(purchases, page_size)
         page_obj = paginator.get_page(page)
 
         serializer = PurchaseSerializer(
             page_obj.object_list,
-            many=True
+            many=True,
+            context={"request": request}
         )
 
         return Response({
@@ -61,14 +62,14 @@ class PurchaseListCreateAPIView(APIView):
         })
 
     @extend_schema(
-    request=PurchaseSerializer,
-    responses=PurchaseSerializer,
-)
-
+        request=PurchaseSerializer,
+        responses=PurchaseSerializer,
+    )
     def post(self, request):
 
         serializer = PurchaseSerializer(
-            data=request.data
+            data=request.data,
+            context={"request": request}
         )
 
         if serializer.is_valid():
@@ -79,7 +80,7 @@ class PurchaseListCreateAPIView(APIView):
             )
 
             return Response(
-                PurchaseSerializer(purchase).data,
+                PurchaseSerializer(purchase, context={"request": request}).data,
                 status=status.HTTP_201_CREATED
             )
 
@@ -93,7 +94,7 @@ class PurchaseDetailAPIView(APIView):
 
     def get(self, request, pk):
 
-        purchase = PurchaseService.get_purchase(pk)
+        purchase = PurchaseService.get_purchase(pk, request.user)
 
         if not purchase:
             return Response(
@@ -101,17 +102,16 @@ class PurchaseDetailAPIView(APIView):
                 status=status.HTTP_404_NOT_FOUND
             )
 
-        serializer = PurchaseSerializer(purchase)
+        serializer = PurchaseSerializer(purchase, context={"request": request})
         return Response(serializer.data)
 
     @extend_schema(
-    request=PurchaseSerializer,
-    responses=PurchaseSerializer,
-)
-
+        request=PurchaseSerializer,
+        responses=PurchaseSerializer,
+    )
     def put(self, request, pk):
 
-        purchase = PurchaseService.get_purchase(pk)
+        purchase = PurchaseService.get_purchase(pk, request.user)
 
         if not purchase:
             return Response(
@@ -121,7 +121,8 @@ class PurchaseDetailAPIView(APIView):
 
         serializer = PurchaseSerializer(
             purchase,
-            data=request.data
+            data=request.data,
+            context={"request": request}
         )
 
         if serializer.is_valid():
@@ -132,7 +133,44 @@ class PurchaseDetailAPIView(APIView):
             )
 
             return Response(
-                PurchaseSerializer(purchase).data
+                PurchaseSerializer(purchase, context={"request": request}).data
+            )
+
+        return Response(
+            serializer.errors,
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    @extend_schema(
+        request=PurchaseSerializer,
+        responses=PurchaseSerializer,
+    )
+    def patch(self, request, pk):
+
+        purchase = PurchaseService.get_purchase(pk, request.user)
+
+        if not purchase:
+            return Response(
+                {"message": "Purchase not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        serializer = PurchaseSerializer(
+            purchase,
+            data=request.data,
+            partial=True,
+            context={"request": request}
+        )
+
+        if serializer.is_valid():
+
+            purchase = PurchaseService.update_purchase(
+                purchase,
+                serializer.validated_data
+            )
+
+            return Response(
+                PurchaseSerializer(purchase, context={"request": request}).data
             )
 
         return Response(
@@ -142,7 +180,7 @@ class PurchaseDetailAPIView(APIView):
 
     def delete(self, request, pk):
 
-        purchase = PurchaseService.get_purchase(pk)
+        purchase = PurchaseService.get_purchase(pk, request.user)
 
         if not purchase:
             return Response(
@@ -174,7 +212,7 @@ class PurchasePDFAPIView(APIView):
 
     def get(self, request, pk):
 
-        purchase = PurchaseService.get_purchase(pk)
+        purchase = PurchaseService.get_purchase(pk, request.user)
 
         if not purchase:
             return Response(
@@ -209,6 +247,7 @@ class PurchaseItemListCreateAPIView(APIView):
             })
 
         items = PurchaseItemService.get_all_purchase_items(
+            request.user,
             purchase_id
         )
 
@@ -217,7 +256,8 @@ class PurchaseItemListCreateAPIView(APIView):
 
         serializer = PurchaseItemSerializer(
             page_obj.object_list,
-            many=True
+            many=True,
+            context={"request": request}
         )
 
         return Response({
@@ -232,24 +272,25 @@ class PurchaseItemListCreateAPIView(APIView):
         })
 
     @extend_schema(
-    request=PurchaseItemSerializer,
-    responses=PurchaseItemSerializer,
-)
-
+        request=PurchaseItemSerializer,
+        responses=PurchaseItemSerializer,
+    )
     def post(self, request):
 
         serializer = PurchaseItemSerializer(
-            data=request.data
+            data=request.data,
+            context={"request": request}
         )
 
         if serializer.is_valid():
 
             item = PurchaseItemService.create_purchase_item(
-                  serializer.validated_data
+                serializer.validated_data,
+                user=request.user
             )
 
             return Response(
-                PurchaseItemSerializer(item).data,
+                PurchaseItemSerializer(item, context={"request": request}).data,
                 status=status.HTTP_201_CREATED
             )
 
@@ -263,7 +304,7 @@ class PurchaseItemDetailAPIView(APIView):
 
     def get(self, request, pk):
 
-        item = PurchaseItemService.get_purchase_item(pk)
+        item = PurchaseItemService.get_purchase_item(pk, request.user)
 
         if not item:
             return Response(
@@ -271,17 +312,16 @@ class PurchaseItemDetailAPIView(APIView):
                 status=status.HTTP_404_NOT_FOUND
             )
 
-        serializer = PurchaseItemSerializer(item)
+        serializer = PurchaseItemSerializer(item, context={"request": request})
         return Response(serializer.data)
 
     @extend_schema(
-    request=PurchaseItemSerializer,
-    responses=PurchaseItemSerializer,
-)
-
+        request=PurchaseItemSerializer,
+        responses=PurchaseItemSerializer,
+    )
     def put(self, request, pk):
 
-        item = PurchaseItemService.get_purchase_item(pk)
+        item = PurchaseItemService.get_purchase_item(pk, request.user)
 
         if not item:
             return Response(
@@ -291,7 +331,8 @@ class PurchaseItemDetailAPIView(APIView):
 
         serializer = PurchaseItemSerializer(
             item,
-            data=request.data
+            data=request.data,
+            context={"request": request}
         )
 
         if serializer.is_valid():
@@ -302,7 +343,44 @@ class PurchaseItemDetailAPIView(APIView):
             )
 
             return Response(
-                PurchaseItemSerializer(item).data
+                PurchaseItemSerializer(item, context={"request": request}).data
+            )
+
+        return Response(
+            serializer.errors,
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    @extend_schema(
+        request=PurchaseItemSerializer,
+        responses=PurchaseItemSerializer,
+    )
+    def patch(self, request, pk):
+
+        item = PurchaseItemService.get_purchase_item(pk, request.user)
+
+        if not item:
+            return Response(
+                {"message": "Purchase item not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        serializer = PurchaseItemSerializer(
+            item,
+            data=request.data,
+            partial=True,
+            context={"request": request}
+        )
+
+        if serializer.is_valid():
+
+            item = PurchaseItemService.update_purchase_item(
+                item,
+                serializer.validated_data
+            )
+
+            return Response(
+                PurchaseItemSerializer(item, context={"request": request}).data
             )
 
         return Response(
@@ -312,7 +390,7 @@ class PurchaseItemDetailAPIView(APIView):
 
     def delete(self, request, pk):
 
-        item = PurchaseItemService.get_purchase_item(pk)
+        item = PurchaseItemService.get_purchase_item(pk, request.user)
 
         if not item:
             return Response(
