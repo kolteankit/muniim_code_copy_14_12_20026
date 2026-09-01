@@ -39,8 +39,8 @@ ALLOWED_HOSTS = [
     if host.strip()
 ]
 
-if config("RENDER", default=False, cast=bool):
-    ALLOWED_HOSTS.append("muniim-backend-1.onrender.com")
+# if config("RENDER", default=False, cast=bool):
+#     ALLOWED_HOSTS.append("muniim-backend-1.onrender.com")
 
 SECURE_SSL_REDIRECT = config(
     "SECURE_SSL_REDIRECT",
@@ -240,6 +240,8 @@ CORS_ALLOWED_ORIGINS = [
     ).split(",")
     if origin.strip()
 ]
+
+CORS_ALLOW_CREDENTIALS = True
 
 
 CSRF_TRUSTED_ORIGINS = [
