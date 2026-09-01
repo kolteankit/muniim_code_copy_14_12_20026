@@ -34,7 +34,7 @@ ALLOWED_HOSTS = [
     host.strip()
     for host in config(
         "ALLOWED_HOSTS",
-        default="localhost,127.0.0.1,muniim-backend-1.onrender.com",
+        default="localhost,127.0.0.1,muniim-backend-1.onrender.com,muniim-backend.onrender.com",
     ).split(",")
     if host.strip()
 ]
