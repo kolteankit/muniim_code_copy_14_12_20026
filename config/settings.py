@@ -233,32 +233,18 @@ SPECTACULAR_SETTINGS = {'TITLE': 'Mini ERP API', 'VERSION': '1.0.0'}
 # ).split(",")
 
 CORS_ALLOWED_ORIGINS = [
-    origin.strip().rstrip("/")
-    for origin in config(
-        "CORS_ALLOWED_ORIGINS",
-        default=(
-            "http://localhost:3000,"
-            "http://127.0.0.1:3000,"
-            "https://syandrix-mini-erp.onrender.com"
-        ),
-    ).split(",")
-    if origin.strip()
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "https://syandrix-mini-erp.onrender.com",
 ]
 
 CORS_ALLOW_CREDENTIALS = True
 
 
 CSRF_TRUSTED_ORIGINS = [
-    origin.strip().rstrip("/")
-    for origin in config(
-        "CSRF_TRUSTED_ORIGINS",
-        default=(
-            "http://localhost:3000,"
-            "http://127.0.0.1:3000,"
-            "https://syandrix-mini-erp.onrender.com"
-        ),
-    ).split(",")
-    if origin.strip()
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "https://syandrix-mini-erp.onrender.com",
 ]
 
 CORS_ALLOW_METHODS = [
