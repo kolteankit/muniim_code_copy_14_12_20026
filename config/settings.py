@@ -225,5 +225,5 @@ SPECTACULAR_SETTINGS = {'TITLE': 'Mini ERP API', 'VERSION': '1.0.0'}
 
 CORS_ALLOWED_ORIGINS = config(
     "CORS_ALLOWED_ORIGINS",
-    default="http://localhost:3000,http://127.0.0.1:3000"
+    default="http://localhost:3000,http://127.0.0.1:3000,https://syandrix-mini-erp.onrender.com"
 ).split(",")
