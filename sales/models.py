@@ -2,6 +2,8 @@ from django.db import models
 from core.models import AuditModel
 from partners.models import Customer
 from catalog.models import Product
+import datetime
+from core.utils import generate_sequential_code
 
 # Create your models here.
 
@@ -14,7 +16,8 @@ class Invoice(AuditModel):
 
     invoice_number = models.CharField(
         max_length=30,
-        unique=True
+        unique=True,
+        blank=True,
     )
 
     invoice_date = models.DateField()
@@ -29,6 +32,13 @@ class Invoice(AuditModel):
         blank=True,
         null=True
     )
+    def save(self, *args, **kwargs):
+        if not self.invoice_number:
+            year = datetime.date.today().year
+            self.invoice_number = generate_sequential_code(
+                Invoice, "invoice_number", f"INV-{year}"
+            )
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return self.invoice_number
