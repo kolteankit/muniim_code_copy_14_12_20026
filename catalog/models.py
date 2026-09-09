@@ -1,6 +1,7 @@
 from django.db import models
 from core.models import AuditModel
 from django.db.models import Q
+from core.utils import generate_sequential_code
 
 
 class Category(AuditModel):
@@ -23,7 +24,7 @@ class Category(AuditModel):
 
 class Unit(AuditModel):
     name = models.CharField(max_length=50)
-    symbol = models.CharField(max_length=10)
+    symbol = models.CharField(max_length=10,blank=True, null=True)
 
     class Meta:
         ordering = ['name']
@@ -47,6 +48,11 @@ class Product(AuditModel):
 
     class Meta:
         ordering = ['name']
+
+    def save(self, *args, **kwargs):
+        if not self.sku:
+            self.sku = generate_sequential_code(Product, "sku", "PRD")
+        super().save(*args, **kwargs)
 
 
     @property
