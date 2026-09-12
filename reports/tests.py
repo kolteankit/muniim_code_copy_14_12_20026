@@ -1,3 +1,93 @@
+from decimal import Decimal
+from datetime import date
 from django.test import TestCase
+from rest_framework.test import APIClient
+from rest_framework import status
 
-# Create your tests here.
+from accounts.models import User
+from tenants.models import Business, BusinessMember, Location, MemberRole, IndustryType
+from catalog.models import Category, Unit, Product
+from partners.models import Customer
+from sales.models import Invoice, InvoiceItem
+from inventory.models import StockBalance, StockMovementType
+from inventory.services import record_stock_movement
+
+
+class ReportsMultiTenantTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(email="report@test.com", name="Reporter", password="password123")
+        self.biz = Business.objects.create(name="Report Biz", owner=self.user, industry_type=IndustryType.GENERAL_RETAIL)
+        BusinessMember.objects.create(business=self.biz, user=self.user, role=MemberRole.OWNER)
+        self.location = Location.objects.create(business=self.biz, name="Main Store", is_default=True)
+
+        self.category = Category.objects.create(business=self.biz, name="Books")
+        self.unit = Unit.objects.create(business=self.biz, name="Piece", short_name="PCS")
+        self.product = Product.objects.create(
+            business=self.biz,
+            name="Django Guide",
+            sku="BK-001",
+            category=self.category,
+            unit=self.unit,
+            purchase_price=Decimal("20.00"),
+            selling_price=Decimal("40.00"),
+            reorder_level=10,
+        )
+
+        self.customer = Customer.objects.create(
+            business=self.biz,
+            name="Book Lover",
+            email="book@test.com",
+            phone="1234567890",
+            address="Street 1",
+            city="City",
+            state="State",
+            pincode="123456",
+        )
+
+        record_stock_movement(
+            business_id=self.biz.id,
+            location_id=self.location.id,
+            product_id=self.product.id,
+            quantity=50,
+            movement_type=StockMovementType.PURCHASE_IN,
+            user=self.user,
+        )
+
+        self.invoice = Invoice.objects.create(
+            business=self.biz,
+            location=self.location,
+            customer=self.customer,
+            invoice_date=date.today(),
+            total_amount=Decimal("80.00"),
+            created_by=self.user,
+        )
+        InvoiceItem.objects.create(
+            invoice=self.invoice,
+            product=self.product,
+            quantity=2,
+            unit_price=Decimal("40.00"),
+            line_total=Decimal("80.00"),
+            created_by=self.user,
+        )
+
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def test_dashboard_summary(self):
+        resp = self.client.get(
+            "/api/reports/dashboard-summary/",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(Decimal(str(resp.data["total_sales"])), Decimal("80.00"))
+        self.assertEqual(resp.data["total_invoices"], 1)
+        self.assertEqual(resp.data["total_products"], 1)
+
+    def test_stock_report(self):
+        resp = self.client.get(
+            "/api/reports/stock-report/",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data["total_products"], 1)
+        self.assertEqual(resp.data["products"][0]["total_stock"], 50)

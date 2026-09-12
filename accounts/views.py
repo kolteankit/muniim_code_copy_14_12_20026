@@ -1,6 +1,6 @@
 # from django.http import request
 from django.shortcuts import render
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import extend_schema, OpenApiResponse
 from rest_framework import generics, status
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.response import Response
@@ -8,7 +8,7 @@ from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework_simplejwt.views import TokenObtainPairView
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
-from .serializers import RegisterSerializer, UserSerializer
+from .serializers import RegisterSerializer, UserSerializer, LogoutSerializer
 from rest_framework_simplejwt.exceptions import TokenError
 from .models import User, LoginAttempt
 from rest_framework.throttling import ScopedRateThrottle
@@ -117,7 +117,14 @@ class LoginView(TokenObtainPairView):
             raise
 
 
-@extend_schema(tags=['Auth'])
+@extend_schema(
+    tags=['Auth'],
+    request=LogoutSerializer,
+    responses={
+        205: OpenApiResponse(description="Logout successful."),
+        400: OpenApiResponse(description="Invalid or missing refresh token.")
+    }
+)
 class LogoutView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -154,7 +161,10 @@ class LogoutView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-@extend_schema(tags=['Auth'])
+@extend_schema(
+    tags=['Auth'],
+    responses={200: UserSerializer}
+)
 class MeView(APIView):
     permission_classes = [IsAuthenticated]
 

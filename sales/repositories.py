@@ -2,40 +2,41 @@ from .models import Invoice, InvoiceItem
 
 
 class InvoiceRepository:
-
     @staticmethod
-    def get_all(user=None, search=None):
-        queryset = Invoice.objects.filter(is_active=True).order_by("-id")
+    def get_all(business_id, search=None, location_id=None):
+        queryset = Invoice.objects.filter(
+            business_id=business_id,
+            is_active=True,
+        ).select_related("customer", "location", "prescription").order_by("-invoice_date", "-created_at")
 
-        if user and getattr(user, "is_authenticated", True):
-            queryset = queryset.filter(created_by=user)
-
+        if location_id:
+            queryset = queryset.filter(location_id=location_id)
         if search:
-            queryset = queryset.filter(
-                invoice_number__icontains=search
-            )
+            queryset = queryset.filter(invoice_number__icontains=search)
 
         return queryset
 
     @staticmethod
-    def get_by_id(pk, user=None):
-        queryset = Invoice.objects.filter(
+    def get_by_id(pk, business_id):
+        return Invoice.objects.filter(
             pk=pk,
-            is_active=True
-        )
-        if user and getattr(user, "is_authenticated", True):
-            queryset = queryset.filter(created_by=user)
-        return queryset.first()
+            business_id=business_id,
+            is_active=True,
+        ).select_related("customer", "location", "prescription").first()
 
     @staticmethod
-    def create(data):
+    def create(data, business_id, user=None):
+        data["business_id"] = business_id
+        if user:
+            data["created_by"] = user
         return Invoice.objects.create(**data)
 
     @staticmethod
-    def update(invoice, data):
+    def update(invoice, data, user=None):
         for key, value in data.items():
             setattr(invoice, key, value)
-
+        if user:
+            invoice.updated_by = user
         invoice.save()
         return invoice
 
@@ -46,40 +47,38 @@ class InvoiceRepository:
 
 
 class InvoiceItemRepository:
-
     @staticmethod
-    def get_all(user=None, invoice_id=None):
-        queryset = InvoiceItem.objects.filter(is_active=True).order_by("-id")
-
-        if user and getattr(user, "is_authenticated", True):
-            queryset = queryset.filter(created_by=user)
+    def get_all(business_id, invoice_id=None):
+        queryset = InvoiceItem.objects.filter(
+            invoice__business_id=business_id,
+            is_active=True,
+        ).select_related("product", "invoice", "batch").order_by("created_at")
 
         if invoice_id:
-            queryset = queryset.filter(
-                invoice_id=invoice_id
-            )
+            queryset = queryset.filter(invoice_id=invoice_id)
 
         return queryset
 
     @staticmethod
-    def get_by_id(pk, user=None):
-        queryset = InvoiceItem.objects.filter(
+    def get_by_id(pk, business_id):
+        return InvoiceItem.objects.filter(
             pk=pk,
-            is_active=True
-        )
-        if user and getattr(user, "is_authenticated", True):
-            queryset = queryset.filter(created_by=user)
-        return queryset.first()
+            invoice__business_id=business_id,
+            is_active=True,
+        ).select_related("product", "invoice", "batch").first()
 
     @staticmethod
-    def create(data):
+    def create(data, user=None):
+        if user:
+            data["created_by"] = user
         return InvoiceItem.objects.create(**data)
 
     @staticmethod
-    def update(item, data):
+    def update(item, data, user=None):
         for key, value in data.items():
             setattr(item, key, value)
-
+        if user:
+            item.updated_by = user
         item.save()
         return item
 

@@ -1,93 +1,98 @@
 from rest_framework import serializers
-
 from .models import Invoice, InvoiceItem
 
 
 class InvoiceSerializer(serializers.ModelSerializer):
-
     class Meta:
         model = Invoice
         fields = "__all__"
-        AUDIT_READ_ONLY_FIELDS = [
+        read_only_fields = [
+            "id",
+            "invoice_number",
+            "subtotal",
+            "discount_amount",
+            "tax_amount",
+            "total_amount",
+            "business",
             "created_by",
             "updated_by",
             "created_at",
             "updated_at",
             "is_active",
         ]
-        read_only_fields = ["total_amount", *AUDIT_READ_ONLY_FIELDS]
 
-    def validate_total_amount(self, value):
-        if value < 0:
-            raise serializers.ValidationError(
-                "Total amount cannot be negative."
-            )
+    def validate_location(self, value):
+        request = self.context.get("request")
+        if request and hasattr(request, "business_id") and request.business_id:
+            if str(value.business_id) != str(request.business_id):
+                raise serializers.ValidationError("Location does not belong to this business.")
         return value
 
     def validate_customer(self, value):
-        request = self.context.get("request")
-        if request and request.user.is_authenticated:
-            if value.created_by != request.user:
-                raise serializers.ValidationError("You cannot use another user's customer.")
+        if value:
+            request = self.context.get("request")
+            if request and hasattr(request, "business_id") and request.business_id:
+                if str(value.business_id) != str(request.business_id):
+                    raise serializers.ValidationError("Customer does not belong to this business.")
+        return value
+
+    def validate_prescription(self, value):
+        if value:
+            request = self.context.get("request")
+            if request and hasattr(request, "business_id") and request.business_id:
+                if str(value.business_id) != str(request.business_id):
+                    raise serializers.ValidationError("Prescription does not belong to this business.")
         return value
 
 
 class InvoiceItemSerializer(serializers.ModelSerializer):
-
     class Meta:
         model = InvoiceItem
         fields = "__all__"
-        AUDIT_READ_ONLY_FIELDS = [
+        read_only_fields = [
+            "id",
+            "line_total",
             "created_by",
             "updated_by",
             "created_at",
             "updated_at",
             "is_active",
         ]
-        read_only_fields = ["subtotal", *AUDIT_READ_ONLY_FIELDS]
 
     def validate_invoice(self, value):
         request = self.context.get("request")
-        if request and request.user.is_authenticated:
-            if value.created_by != request.user:
-                raise serializers.ValidationError("You cannot use another user's invoice.")
+        if request and hasattr(request, "business_id") and request.business_id:
+            if str(value.business_id) != str(request.business_id):
+                raise serializers.ValidationError("Invoice does not belong to this business.")
         return value
 
     def validate_product(self, value):
         request = self.context.get("request")
-        if request and request.user.is_authenticated:
-            if value.created_by != request.user:
-                raise serializers.ValidationError("You cannot use another user's product.")
+        if request and hasattr(request, "business_id") and request.business_id:
+            if str(value.business_id) != str(request.business_id):
+                raise serializers.ValidationError("Product does not belong to this business.")
+        return value
+
+    def validate_batch(self, value):
+        if value:
+            request = self.context.get("request")
+            if request and hasattr(request, "business_id") and request.business_id:
+                if str(value.business_id) != str(request.business_id):
+                    raise serializers.ValidationError("Batch does not belong to this business.")
         return value
 
     def validate_quantity(self, value):
         if value <= 0:
-            raise serializers.ValidationError(
-                "Quantity must be greater than zero."
-            )
+            raise serializers.ValidationError("Quantity must be greater than zero.")
         return value
 
     def validate_unit_price(self, value):
-        if value <= 0:
-            raise serializers.ValidationError(
-                "Unit price must be greater than zero."
-            )
-        return value
-
-    def validate_subtotal(self, value):
         if value < 0:
-            raise serializers.ValidationError(
-                "Subtotal cannot be negative."
-            )
+            raise serializers.ValidationError("Unit price cannot be negative.")
         return value
-
 
     def get_extra_kwargs(self):
         extra_kwargs = super().get_extra_kwargs()
-
         if self.instance:
-            extra_kwargs["invoice"] = {
-                "read_only": True
-            }
-
+            extra_kwargs["invoice"] = {"read_only": True}
         return extra_kwargs

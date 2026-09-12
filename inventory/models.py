@@ -1,25 +1,87 @@
+import uuid
 from django.db import models
-from core.models import AuditModel
-from catalog.models import Product
+from django.conf import settings
+from core.models import AuditModel, TenantModel
 
 
-class StockTransaction(AuditModel):
-    TRANSACTION_TYPES = (('IN', 'Stock In'), ('OUT', 'Stock Out'))
-    REFERENCE_TYPES = (
-        ('purchase', 'Purchase'),
-        ('sale', 'Sale'),
-        ('adjustment', 'Adjustment'),
+class StockMovementType(models.TextChoices):
+    PURCHASE_IN = "PURCHASE_IN", "Purchase In"
+    SALE_OUT = "SALE_OUT", "Sale Out"
+    ADJUSTMENT_IN = "ADJUSTMENT_IN", "Adjustment In"
+    ADJUSTMENT_OUT = "ADJUSTMENT_OUT", "Adjustment Out"
+    TRANSFER_IN = "TRANSFER_IN", "Transfer In"
+    TRANSFER_OUT = "TRANSFER_OUT", "Transfer Out"
+    RETURN_IN = "RETURN_IN", "Return In"
+
+
+class StockBalance(TenantModel):
+    location = models.ForeignKey(
+        "tenants.Location",
+        on_delete=models.PROTECT,
+        related_name="stock_balances",
     )
+    product = models.ForeignKey(
+        "catalog.Product",
+        on_delete=models.PROTECT,
+        related_name="stock_balances",
+    )
+    quantity = models.IntegerField(default=0)
+    reserved_quantity = models.IntegerField(default=0)
 
-    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name='stock_transactions')
-    transaction_type = models.CharField(max_length=3, choices=TRANSACTION_TYPES)
-    quantity = models.PositiveIntegerField()
-    reference_type = models.CharField(max_length=20, choices=REFERENCE_TYPES)
-    reference_id = models.PositiveIntegerField()
-    transaction_date = models.DateTimeField(auto_now_add=True)
-    opening_stock = models.IntegerField()
-    closing_stock = models.PositiveIntegerField()
-    remarks = models.TextField(blank=True, null=True)
+    class Meta:
+        ordering = ["location", "product"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["business", "location", "product"],
+                name="unique_stock_balance",
+            )
+        ]
+
+    @property
+    def available_quantity(self):
+        return max(0, self.quantity - self.reserved_quantity)
 
     def __str__(self):
-        return f"{self.product.sku} {self.transaction_type} {self.quantity}"
+        return f"{self.product.name} @ {self.location.name}: {self.quantity}"
+
+
+class StockMovement(AuditModel):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    business = models.ForeignKey(
+        "tenants.Business",
+        on_delete=models.CASCADE,
+        related_name="stock_movements",
+    )
+    location = models.ForeignKey(
+        "tenants.Location",
+        on_delete=models.PROTECT,
+        related_name="stock_movements",
+    )
+    product = models.ForeignKey(
+        "catalog.Product",
+        on_delete=models.PROTECT,
+        related_name="stock_movements",
+    )
+    batch = models.ForeignKey(
+        "pharmacy.ProductBatch",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="stock_movements",
+    )
+    movement_type = models.CharField(
+        max_length=30,
+        choices=StockMovementType.choices,
+    )
+    quantity = models.PositiveIntegerField()
+    before_quantity = models.IntegerField()
+    after_quantity = models.IntegerField()
+    source_type = models.CharField(max_length=50)  # e.g., PURCHASE, SALE, ADJUSTMENT, TRANSFER
+    source_id = models.UUIDField(null=True, blank=True)
+    reason = models.TextField(blank=True, null=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.movement_type} {self.quantity} {self.product.name} @ {self.location.name}"

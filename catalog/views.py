@@ -1,86 +1,103 @@
 from rest_framework import viewsets, filters
-from core.pagination import StandardResultsPagination
-from .models import Category, Unit, Product
-from .serializers import CategorySerializer, UnitSerializer, ProductSerializer
+from rest_framework.permissions import IsAuthenticated
 from drf_spectacular.utils import extend_schema, extend_schema_view
 
-@extend_schema_view(
-    list=extend_schema(tags=['Categories']),
-    create=extend_schema(tags=['Categories']),
-    retrieve=extend_schema(tags=['Categories']),
-    update=extend_schema(tags=['Categories']),
-    partial_update=extend_schema(tags=['Categories']),
-    destroy=extend_schema(tags=['Categories']),
-)
+from core.pagination import StandardResultsPagination
+from core.permissions import IsBusinessMember
+from .models import Category, Unit, Product
+from .serializers import CategorySerializer, UnitSerializer, ProductSerializer
 
-class BaseAuditViewSet(viewsets.ModelViewSet):
-    """Shared create/update/soft-delete behavior for all catalog models."""
 
+class BaseTenantViewSet(viewsets.ModelViewSet):
+    """Shared tenant-scoped create/update/soft-delete behavior for catalog models."""
     pagination_class = StandardResultsPagination
+    permission_classes = [IsAuthenticated, IsBusinessMember]
 
     def perform_create(self, serializer):
-        serializer.save(created_by=self.request.user,is_active=True)
+        serializer.save(
+            business_id=self.request.business_id,
+            created_by=self.request.user,
+            is_active=True,
+        )
 
     def perform_update(self, serializer):
         serializer.save(updated_by=self.request.user)
-        
+
     def perform_destroy(self, instance):
         instance.is_active = False
-        instance.save()
+        instance.save(update_fields=["is_active"])
 
-class CategoryViewSet(BaseAuditViewSet):
-    # queryset = Category.objects.filter(is_active=True)
+
+@extend_schema_view(
+    list=extend_schema(tags=["Catalog / Categories"]),
+    create=extend_schema(tags=["Catalog / Categories"]),
+    retrieve=extend_schema(tags=["Catalog / Categories"]),
+    update=extend_schema(tags=["Catalog / Categories"]),
+    partial_update=extend_schema(tags=["Catalog / Categories"]),
+    destroy=extend_schema(tags=["Catalog / Categories"]),
+)
+class CategoryViewSet(BaseTenantViewSet):
     serializer_class = CategorySerializer
-    filter_backends = [filters.SearchFilter]
-    search_fields = ['name']
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ["name"]
+    ordering_fields = ["name", "created_at"]
+    ordering = ["name"]
 
     def get_queryset(self):
+        business_id = getattr(self.request, "business_id", None)
+        if not business_id or not self.request.user.is_authenticated:
+            return Category.objects.none()
         return Category.objects.filter(
+            business_id=business_id,
             is_active=True,
-            created_by=self.request.user
         )
-        
-    
+
 
 @extend_schema_view(
-    list=extend_schema(tags=['Units']),
-    create=extend_schema(tags=['Units']),
-    retrieve=extend_schema(tags=['Units']),
-    update=extend_schema(tags=['Units']),
-    partial_update=extend_schema(tags=['Units']),
-    destroy=extend_schema(tags=['Units']),
+    list=extend_schema(tags=["Catalog / Units"]),
+    create=extend_schema(tags=["Catalog / Units"]),
+    retrieve=extend_schema(tags=["Catalog / Units"]),
+    update=extend_schema(tags=["Catalog / Units"]),
+    partial_update=extend_schema(tags=["Catalog / Units"]),
+    destroy=extend_schema(tags=["Catalog / Units"]),
 )
-
-class UnitViewSet(BaseAuditViewSet):
-    # queryset = Unit.objects.filter(is_active=True)
+class UnitViewSet(BaseTenantViewSet):
     serializer_class = UnitSerializer
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ["name", "short_name"]
+    ordering_fields = ["name", "short_name", "created_at"]
+    ordering = ["name"]
 
     def get_queryset(self):
+        business_id = getattr(self.request, "business_id", None)
+        if not business_id or not self.request.user.is_authenticated:
+            return Unit.objects.none()
         return Unit.objects.filter(
+            business_id=business_id,
             is_active=True,
-            created_by=self.request.user
         )
 
-@extend_schema_view(
-    list=extend_schema(tags=['Products']),
-    create=extend_schema(tags=['Products']),
-    retrieve=extend_schema(tags=['Products']),
-    update=extend_schema(tags=['Products']),
-    partial_update=extend_schema(tags=['Products']),
-    destroy=extend_schema(tags=['Products']),
-)
 
-class ProductViewSet(BaseAuditViewSet):
-    # queryset = Product.objects.filter(is_active=True).select_related('category', 'unit')
+@extend_schema_view(
+    list=extend_schema(tags=["Catalog / Products"]),
+    create=extend_schema(tags=["Catalog / Products"]),
+    retrieve=extend_schema(tags=["Catalog / Products"]),
+    update=extend_schema(tags=["Catalog / Products"]),
+    partial_update=extend_schema(tags=["Catalog / Products"]),
+    destroy=extend_schema(tags=["Catalog / Products"]),
+)
+class ProductViewSet(BaseTenantViewSet):
     serializer_class = ProductSerializer
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
-    search_fields = ['name', 'sku', 'barcode']
-    ordering_fields = ['name', 'selling_price', 'current_stock', 'created_at']
-    ordering = ['-created_at']
+    search_fields = ["name", "sku", "barcode"]
+    ordering_fields = ["name", "selling_price", "created_at"]
+    ordering = ["-created_at"]
 
     def get_queryset(self):
+        business_id = getattr(self.request, "business_id", None)
+        if not business_id or not self.request.user.is_authenticated:
+            return Product.objects.none()
         return Product.objects.filter(
+            business_id=business_id,
             is_active=True,
-            created_by=self.request.user
-        ).select_related('category', 'unit')
-    
+        ).select_related("category", "unit")

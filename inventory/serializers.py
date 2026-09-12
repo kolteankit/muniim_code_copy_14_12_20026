@@ -1,51 +1,58 @@
 from rest_framework import serializers
-from .models import StockTransaction
+from .models import StockBalance, StockMovement
 from catalog.models import Product
+from tenants.models import Location
+
+
+class StockBalanceSerializer(serializers.ModelSerializer):
+    product_name = serializers.CharField(source="product.name", read_only=True)
+    product_sku = serializers.CharField(source="product.sku", read_only=True)
+    location_name = serializers.CharField(source="location.name", read_only=True)
+    available_quantity = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = StockBalance
+        fields = [
+            "id",
+            "business",
+            "location",
+            "location_name",
+            "product",
+            "product_name",
+            "product_sku",
+            "quantity",
+            "reserved_quantity",
+            "available_quantity",
+            "updated_at",
+        ]
+        read_only_fields = fields
 
 
 class StockMovementSerializer(serializers.Serializer):
-    product_id = serializers.IntegerField()
+    location_id = serializers.UUIDField()
+    product_id = serializers.UUIDField()
+    batch_id = serializers.UUIDField(required=False, allow_null=True)
     quantity = serializers.IntegerField(min_value=1)
-    remarks = serializers.CharField(required=False, allow_blank=True, default='')
+    remarks = serializers.CharField(required=False, allow_blank=True, default="")
 
-    def validate_product_id(self, value):
+    def validate(self, attrs):
         request = self.context.get("request")
-        user_filter = {"created_by": request.user} if request and request.user.is_authenticated else {}
-        if not Product.objects.filter(id=value, is_active=True, **user_filter).exists():
-            raise serializers.ValidationError("Product does not exist, is inactive, or access is denied.")
-        return value
+        business_id = getattr(request, "business_id", None) if request else None
+        if not business_id:
+            raise serializers.ValidationError("Business context is required.")
 
-class StockTransactionSerializer(serializers.ModelSerializer):
-    product_name = serializers.CharField(source='product.name', read_only=True)
+        if not Location.objects.filter(id=attrs["location_id"], business_id=business_id, is_active=True).exists():
+            raise serializers.ValidationError({"location_id": "Location does not belong to your business."})
 
-    class Meta:
-        model = StockTransaction
-        fields = '__all__'
+        if not Product.objects.filter(id=attrs["product_id"], business_id=business_id, is_active=True).exists():
+            raise serializers.ValidationError({"product_id": "Product does not belong to your business."})
 
-
-class ProductStockSerializer(serializers.ModelSerializer):
-    is_low_stock = serializers.BooleanField(read_only=True)
-
-    class Meta:
-        model = Product
-        fields = ['id', 'name', 'sku', 'current_stock', 'reorder_level', 'is_low_stock']
-
-
-class StockHistorySerializer(serializers.ModelSerializer):
-    product_name = serializers.CharField(source='product.name', read_only=True)
-    product_sku = serializers.CharField(source='product.sku', read_only=True)
-
-    class Meta:
-        model = StockTransaction
-        fields = [
-            'id', 'product', 'product_name', 'product_sku',
-            'transaction_type', 'quantity', 'reference_type', 'reference_id',
-            'opening_stock', 'closing_stock', 'remarks', 'transaction_date'
-        ]
+        return attrs
 
 
 class StockAdjustmentSerializer(serializers.Serializer):
-    product_id = serializers.IntegerField()
+    location_id = serializers.UUIDField()
+    product_id = serializers.UUIDField()
     new_stock = serializers.IntegerField(min_value=0)
     remarks = serializers.CharField(
         required=False,
@@ -53,9 +60,46 @@ class StockAdjustmentSerializer(serializers.Serializer):
         default="Manual adjustment"
     )
 
-    def validate_product_id(self, value):
+    def validate(self, attrs):
         request = self.context.get("request")
-        user_filter = {"created_by": request.user} if request and request.user.is_authenticated else {}
-        if not Product.objects.filter(id=value, is_active=True, **user_filter).exists():
-            raise serializers.ValidationError("Product does not exist, is inactive, or access is denied.")
-        return value
+        business_id = getattr(request, "business_id", None) if request else None
+        if not business_id:
+            raise serializers.ValidationError("Business context is required.")
+
+        if not Location.objects.filter(id=attrs["location_id"], business_id=business_id, is_active=True).exists():
+            raise serializers.ValidationError({"location_id": "Location does not belong to your business."})
+
+        if not Product.objects.filter(id=attrs["product_id"], business_id=business_id, is_active=True).exists():
+            raise serializers.ValidationError({"product_id": "Product does not belong to your business."})
+
+        return attrs
+
+
+class StockHistorySerializer(serializers.ModelSerializer):
+    product_name = serializers.CharField(source="product.name", read_only=True)
+    product_sku = serializers.CharField(source="product.sku", read_only=True)
+    location_name = serializers.CharField(source="location.name", read_only=True)
+    batch_number = serializers.CharField(source="batch.batch_number", read_only=True)
+
+    class Meta:
+        model = StockMovement
+        fields = [
+            "id",
+            "business",
+            "location",
+            "location_name",
+            "product",
+            "product_name",
+            "product_sku",
+            "batch",
+            "batch_number",
+            "movement_type",
+            "quantity",
+            "before_quantity",
+            "after_quantity",
+            "source_type",
+            "source_id",
+            "reason",
+            "created_at",
+        ]
+        read_only_fields = fields

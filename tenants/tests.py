@@ -1,0 +1,373 @@
+import uuid
+from django.test import TestCase, SimpleTestCase, RequestFactory
+from django.http import HttpResponse
+from rest_framework.test import APIClient
+from rest_framework import status
+
+from accounts.models import User
+from tenants.models import Business, BusinessMember, Location, MemberRole, IndustryType, LocationType
+from core.middleware import CurrentBusinessResolver
+
+
+class TenantFoundationTests(TestCase):
+    """
+    Unit and integration tests for Multi-Tenant Foundation.
+    Tests Business, BusinessMember, Location, Permissions, and CurrentBusinessResolver middleware.
+    """
+
+    def setUp(self):
+        # Create test users
+        self.owner_a = User.objects.create_user(
+            email="owner_a@example.com",
+            name="Owner Alpha",
+            password="password123",
+        )
+        self.staff_a = User.objects.create_user(
+            email="staff_a@example.com",
+            name="Staff Alpha",
+            password="password123",
+        )
+        self.owner_b = User.objects.create_user(
+            email="owner_b@example.com",
+            name="Owner Beta",
+            password="password123",
+        )
+        self.outsider = User.objects.create_user(
+            email="outsider@example.com",
+            name="Outsider",
+            password="password123",
+        )
+
+        # Authenticated clients
+        self.client_owner_a = APIClient()
+        self.client_owner_a.force_authenticate(user=self.owner_a)
+
+        self.client_staff_a = APIClient()
+        self.client_staff_a.force_authenticate(user=self.staff_a)
+
+        self.client_owner_b = APIClient()
+        self.client_owner_b.force_authenticate(user=self.owner_b)
+
+        self.client_outsider = APIClient()
+        self.client_outsider.force_authenticate(user=self.outsider)
+
+        # Create base business A
+        self.biz_a = Business.objects.create(
+            name="Alpha Retail",
+            industry_type=IndustryType.GENERAL_RETAIL,
+            owner=self.owner_a,
+            city="Metropolis",
+            state="State A",
+        )
+        self.member_owner_a = BusinessMember.objects.create(
+            business=self.biz_a,
+            user=self.owner_a,
+            role=MemberRole.OWNER,
+            is_active=True,
+        )
+        self.member_staff_a = BusinessMember.objects.create(
+            business=self.biz_a,
+            user=self.staff_a,
+            role=MemberRole.STAFF,
+            is_active=True,
+        )
+        self.loc_a1 = Location.objects.create(
+            business=self.biz_a,
+            name="Alpha Store 1",
+            type=LocationType.STORE,
+            is_default=True,
+            is_active=True,
+        )
+
+        # Create base business B
+        self.biz_b = Business.objects.create(
+            name="Beta Pharma",
+            industry_type=IndustryType.PHARMACY,
+            owner=self.owner_b,
+            city="Gotham",
+            state="State B",
+        )
+        self.member_owner_b = BusinessMember.objects.create(
+            business=self.biz_b,
+            user=self.owner_b,
+            role=MemberRole.OWNER,
+            is_active=True,
+        )
+        self.loc_b1 = Location.objects.create(
+            business=self.biz_b,
+            name="Beta Pharmacy 1",
+            type=LocationType.STORE,
+            is_default=True,
+            is_active=True,
+        )
+
+    # =========================================================================
+    # 1. BUSINESS MODEL & API TESTS
+    # =========================================================================
+
+    def test_authenticated_user_can_create_business(self):
+        payload = {
+            "name": "New Alpha Subsidiary",
+            "industry_type": "GENERAL_RETAIL",
+            "phone": "9876543210",
+            "email": "info@newalpha.com",
+            "city": "Mumbai",
+            "state": "Maharashtra",
+            "currency": "INR",
+            "timezone": "Asia/Kolkata",
+        }
+        res = self.client_owner_a.post("/api/tenants/businesses/", payload)
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res.data["name"], "New Alpha Subsidiary")
+        self.assertEqual(res.data["owner_email"], self.owner_a.email)
+
+        # Verify owner and membership creation
+        biz = Business.objects.get(id=res.data["id"])
+        self.assertEqual(biz.owner, self.owner_a)
+        membership = BusinessMember.objects.filter(business=biz, user=self.owner_a).first()
+        self.assertIsNotNone(membership)
+        self.assertEqual(membership.role, MemberRole.OWNER)
+
+        # Verify automatic default location creation
+        default_loc = Location.objects.filter(business=biz, is_default=True).first()
+        self.assertIsNotNone(default_loc)
+        self.assertEqual(default_loc.name, "Main Store")
+
+    def test_business_list_isolation(self):
+        # Owner A should see biz_a, but not biz_b
+        res_a = self.client_owner_a.get("/api/tenants/businesses/")
+        self.assertEqual(res_a.status_code, status.HTTP_200_OK)
+        biz_ids_a = [b["id"] for b in res_a.data["results"]]
+        self.assertIn(str(self.biz_a.id), biz_ids_a)
+        self.assertNotIn(str(self.biz_b.id), biz_ids_a)
+
+        # Staff A should see biz_a, but not biz_b
+        res_staff = self.client_staff_a.get("/api/tenants/businesses/")
+        self.assertEqual(res_staff.status_code, status.HTTP_200_OK)
+        biz_ids_staff = [b["id"] for b in res_staff.data["results"]]
+        self.assertIn(str(self.biz_a.id), biz_ids_staff)
+        self.assertNotIn(str(self.biz_b.id), biz_ids_staff)
+
+        # Outsider should see nothing
+        res_out = self.client_outsider.get("/api/tenants/businesses/")
+        self.assertEqual(res_out.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(res_out.data["results"]), 0)
+
+    def test_unauthorized_user_cannot_retrieve_cross_tenant_business(self):
+        # Owner B attempts to GET Biz A
+        res = self.client_owner_b.get(f"/api/tenants/businesses/{self.biz_a.id}/")
+        self.assertEqual(res.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_only_owner_can_update_or_delete_business(self):
+        # Staff A tries to update Biz A -> 403 Forbidden
+        res_patch_staff = self.client_staff_a.patch(
+            f"/api/tenants/businesses/{self.biz_a.id}/",
+            {"name": "Hacked by Staff"},
+        )
+        self.assertEqual(res_patch_staff.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Owner A updates Biz A -> 200 OK
+        res_patch_owner = self.client_owner_a.patch(
+            f"/api/tenants/businesses/{self.biz_a.id}/",
+            {"name": "Alpha Enterprises"},
+        )
+        self.assertEqual(res_patch_owner.status_code, status.HTTP_200_OK)
+        self.biz_a.refresh_from_db()
+        self.assertEqual(self.biz_a.name, "Alpha Enterprises")
+
+        # Staff A tries to delete Biz A -> 403 Forbidden
+        res_del_staff = self.client_staff_a.delete(f"/api/tenants/businesses/{self.biz_a.id}/")
+        self.assertEqual(res_del_staff.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Owner A soft deletes Biz A -> 204 No Content
+        res_del_owner = self.client_owner_a.delete(f"/api/tenants/businesses/{self.biz_a.id}/")
+        self.assertEqual(res_del_owner.status_code, status.HTTP_204_NO_CONTENT)
+        self.biz_a.refresh_from_db()
+        self.assertFalse(self.biz_a.is_active)
+
+    # =========================================================================
+    # 2. BUSINESS MEMBER TESTS
+    # =========================================================================
+
+    def test_user_can_belong_to_multiple_businesses(self):
+        # Add staff_a as a member of biz_b as well
+        BusinessMember.objects.create(
+            business=self.biz_b,
+            user=self.staff_a,
+            role=MemberRole.MANAGER,
+            is_active=True,
+        )
+
+        res = self.client_staff_a.get("/api/tenants/businesses/")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        biz_ids = [b["id"] for b in res.data["results"]]
+        self.assertIn(str(self.biz_a.id), biz_ids)
+        self.assertIn(str(self.biz_b.id), biz_ids)
+
+    def test_duplicate_membership_is_rejected(self):
+        # Attempt to add staff_a to biz_a again
+        res = self.client_owner_a.post(
+            "/api/tenants/members/",
+            {
+                "user": self.staff_a.id,
+                "role": "STAFF",
+            },
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_owner_can_manage_membership(self):
+        # Owner A invites outsider
+        res_add = self.client_owner_a.post(
+            "/api/tenants/members/",
+            {
+                "user": self.outsider.id,
+                "role": "MANAGER",
+            },
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(res_add.status_code, status.HTTP_201_CREATED)
+        member_id = res_add.data["id"]
+
+        # Owner A changes outsider's role to STAFF
+        res_patch = self.client_owner_a.patch(
+            f"/api/tenants/members/{member_id}/",
+            {"role": "STAFF"},
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(res_patch.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_patch.data["role"], "STAFF")
+
+        # Owner A deactivates member
+        res_deact = self.client_owner_a.patch(
+            f"/api/tenants/members/{member_id}/",
+            {"is_active": False},
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(res_deact.status_code, status.HTTP_200_OK)
+        self.assertFalse(res_deact.data["is_active"])
+
+        # Owner A deletes member
+        res_del = self.client_owner_a.delete(
+            f"/api/tenants/members/{member_id}/",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(res_del.status_code, status.HTTP_204_NO_CONTENT)
+
+    def test_staff_cannot_manage_membership(self):
+        # Staff A tries to invite outsider to biz_a -> 403 Forbidden
+        res = self.client_staff_a.post(
+            "/api/tenants/members/",
+            {
+                "user": self.outsider.id,
+                "role": "STAFF",
+            },
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Staff A tries to remove Owner A -> 403 Forbidden
+        res_del = self.client_staff_a.delete(
+            f"/api/tenants/members/{self.member_owner_a.id}/",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(res_del.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_inactive_member_cannot_access_business(self):
+        # Deactivate staff_a
+        self.member_staff_a.is_active = False
+        self.member_staff_a.save()
+
+        res = self.client_staff_a.get(
+            "/api/tenants/locations/",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    # =========================================================================
+    # 3. LOCATION TESTS
+    # =========================================================================
+
+    def test_location_crud_and_isolation(self):
+        # Member A can view Biz A locations
+        res_list = self.client_staff_a.get(
+            "/api/tenants/locations/",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(res_list.status_code, status.HTTP_200_OK)
+        loc_ids = [loc["id"] for loc in res_list.data["results"]]
+        self.assertIn(str(self.loc_a1.id), loc_ids)
+        self.assertNotIn(str(self.loc_b1.id), loc_ids)
+
+        # Owner B cannot access Biz A location
+        res_get_cross = self.client_owner_b.get(
+            f"/api/tenants/locations/{self.loc_a1.id}/",
+            HTTP_X_BUSINESS_ID=str(self.biz_b.id),
+        )
+        self.assertEqual(res_get_cross.status_code, status.HTTP_404_NOT_FOUND)
+
+        # Owner A can create new location in Biz A
+        res_create = self.client_owner_a.post(
+            "/api/tenants/locations/",
+            {
+                "name": "Alpha Central Warehouse",
+                "type": "WAREHOUSE",
+                "city": "Metropolis",
+                "state": "State A",
+                "is_default": False,
+            },
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(res_create.status_code, status.HTTP_201_CREATED)
+        new_loc_id = res_create.data["id"]
+
+        # Owner A updates new location to default -> previous default is unset
+        res_patch = self.client_owner_a.patch(
+            f"/api/tenants/locations/{new_loc_id}/",
+            {"is_default": True},
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(res_patch.status_code, status.HTTP_200_OK)
+        self.assertTrue(res_patch.data["is_default"])
+
+        self.loc_a1.refresh_from_db()
+        self.assertFalse(self.loc_a1.is_default)
+
+    def test_cross_tenant_location_creation_rejected(self):
+        # Non-member (Outsider) tries to create location inside Biz A
+        res = self.client_outsider.post(
+            "/api/tenants/locations/",
+            {
+                "name": "Hacked Warehouse",
+                "type": "WAREHOUSE",
+            },
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+
+class CurrentBusinessResolverUnitTests(SimpleTestCase):
+    def setUp(self):
+        self.factory = RequestFactory()
+        self.dummy_response = HttpResponse("OK", status=200)
+
+    def test_no_x_business_id_header(self):
+        request = self.factory.get("/api/test/")
+        middleware = CurrentBusinessResolver(lambda req: self.dummy_response)
+        response = middleware(request)
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(request.business_id)
+
+    def test_valid_x_business_id_header(self):
+        test_uuid = uuid.uuid4()
+        request = self.factory.get("/api/test/", HTTP_X_BUSINESS_ID=str(test_uuid))
+        middleware = CurrentBusinessResolver(lambda req: self.dummy_response)
+        response = middleware(request)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(request.business_id, str(test_uuid))
+
+    def test_invalid_uuid_format_returns_400(self):
+        request = self.factory.get("/api/test/", HTTP_X_BUSINESS_ID="invalid-uuid-12345")
+        middleware = CurrentBusinessResolver(lambda req: self.dummy_response)
+        response = middleware(request)
+        self.assertEqual(response.status_code, 400)

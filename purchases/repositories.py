@@ -2,42 +2,42 @@ from .models import Purchase, PurchaseItem
 
 
 class PurchaseRepository:
-
     @staticmethod
-    def get_all(user=None, search=None):
+    def get_all(business_id, search=None, location_id=None):
+        purchases = Purchase.objects.filter(
+            business_id=business_id,
+            is_active=True,
+        ).select_related("supplier", "location").order_by("-purchase_date", "-created_at")
 
-        purchases = Purchase.objects.filter(is_active=True).order_by("-id")
-        if user and getattr(user, "is_authenticated", True):
-            purchases = purchases.filter(created_by=user)
+        if location_id:
+            purchases = purchases.filter(location_id=location_id)
         if search:
-            purchases = purchases.filter(
-                purchase_number__icontains=search
-            )
+            purchases = purchases.filter(purchase_number__icontains=search)
 
         return purchases
 
     @staticmethod
-    def get_by_id(pk, user=None):
-        purchases = Purchase.objects.filter(
+    def get_by_id(pk, business_id):
+        return Purchase.objects.filter(
             pk=pk,
-            is_active=True
-        )
-        if user and getattr(user, "is_authenticated", True):
-            purchases = purchases.filter(created_by=user)
-        return purchases.first()
+            business_id=business_id,
+            is_active=True,
+        ).select_related("supplier", "location").first()
 
     @staticmethod
-    def create(data):
+    def create(data, business_id, user=None):
+        data["business_id"] = business_id
+        if user:
+            data["created_by"] = user
         return Purchase.objects.create(**data)
 
     @staticmethod
-    def update(purchase, data):
-
+    def update(purchase, data, user=None):
         for key, value in data.items():
             setattr(purchase, key, value)
-
+        if user:
+            purchase.updated_by = user
         purchase.save()
-
         return purchase
 
     @staticmethod
@@ -45,44 +45,41 @@ class PurchaseRepository:
         purchase.is_active = False
         purchase.save(update_fields=["is_active"])
 
+
 class PurchaseItemRepository:
-
     @staticmethod
-    def get_all(user=None, purchase_id=None):
-
-        items = PurchaseItem.objects.filter(is_active=True).order_by("-id")
-        if user and getattr(user, "is_authenticated", True):
-            items = items.filter(created_by=user)
+    def get_all(business_id, purchase_id=None):
+        items = PurchaseItem.objects.filter(
+            purchase__business_id=business_id,
+            is_active=True,
+        ).select_related("product", "purchase", "batch").order_by("created_at")
 
         if purchase_id:
-            items = items.filter(
-                purchase_id=purchase_id
-            )
+            items = items.filter(purchase_id=purchase_id)
 
         return items
 
     @staticmethod
-    def get_by_id(pk, user=None):
-        items = PurchaseItem.objects.filter(
+    def get_by_id(pk, business_id):
+        return PurchaseItem.objects.filter(
             pk=pk,
-            is_active=True
-        )
-        if user and getattr(user, "is_authenticated", True):
-            items = items.filter(created_by=user)
-        return items.first()
+            purchase__business_id=business_id,
+            is_active=True,
+        ).select_related("product", "purchase", "batch").first()
 
     @staticmethod
-    def create(data):
+    def create(data, user=None):
+        if user:
+            data["created_by"] = user
         return PurchaseItem.objects.create(**data)
 
     @staticmethod
-    def update(item, data):
-
+    def update(item, data, user=None):
         for key, value in data.items():
             setattr(item, key, value)
-
+        if user:
+            item.updated_by = user
         item.save()
-
         return item
 
     @staticmethod

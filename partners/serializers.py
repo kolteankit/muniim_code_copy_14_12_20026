@@ -8,31 +8,22 @@ class CustomerSerializer(serializers.ModelSerializer):
         fields = "__all__"
         read_only_fields = [
             "id",
-            "created_by",
+            "business",
             "is_active",
+            "created_by",
+            "updated_by",
             "created_at",
             "updated_at",
         ]
+        extra_kwargs = {
+            "customer_code": {"required": False},
+        }
 
     def validate_phone(self, value):
-        if not value.isdigit():
-            raise serializers.ValidationError(
-                "Phone number should contain only digits."
-            )
-
-        if len(value) != 10:
-            raise serializers.ValidationError(
-                "Phone number must be exactly 10 digits."
-            )
-
-        return value
-
-    def validate_gst_number(self, value):
-        if len(value) != 15:
-            raise serializers.ValidationError(
-                "GST Number must be 15 characters."
-            )
-
+        if value:
+            digits = "".join(filter(str.isdigit, value))
+            if len(digits) < 7:
+                raise serializers.ValidationError("Phone number must have at least 7 digits.")
         return value
 
 
@@ -42,29 +33,20 @@ class SupplierSerializer(serializers.ModelSerializer):
         fields = "__all__"
         read_only_fields = [
             "id",
-            "created_by",
+            "business",
             "is_active",
+            "created_by",
+            "updated_by",
             "created_at",
             "updated_at",
         ]
+        extra_kwargs = {
+            "supplier_code": {"required": False},
+        }
 
     def validate_phone(self, value):
-        if not value.isdigit():
-            raise serializers.ValidationError(
-                "Phone number should contain only digits."
-            )
-
-        if len(value) != 10:
-            raise serializers.ValidationError(
-                "Phone number must be exactly 10 digits."
-            )
-
-        return value
-
-    def validate_gst_number(self, value):
-        if len(value) != 15:
-            raise serializers.ValidationError(
-                "GST Number must be 15 characters."
-            )
-
+        if value:
+            digits = "".join(filter(str.isdigit, value))
+            if len(digits) < 7:
+                raise serializers.ValidationError("Phone number must have at least 7 digits.")
         return value

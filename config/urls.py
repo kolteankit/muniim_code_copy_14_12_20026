@@ -25,6 +25,9 @@ urlpatterns = [
     # Authentication
     path("api/auth/", include("accounts.urls")),
 
+    # Tenants / Multi-Business
+    path("api/tenants/", include("tenants.urls")),
+
     # Catalog
     path("api/catalog/", include("catalog.urls")),
 
@@ -42,6 +45,9 @@ urlpatterns = [
 
     # Reports
     path("api/reports/", include("reports.urls")),
+
+    # Pharmacy
+    path("api/pharmacy/", include("pharmacy.urls")),
 
     # Swagger
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),

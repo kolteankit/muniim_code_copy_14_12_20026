@@ -14,7 +14,7 @@ def generate_sequential_code(model, field_name, prefix, padding=4):
             model.objects
             .select_for_update()
             .filter(**filter_kwargs)
-            .order_by("-id")
+            .order_by(f"-{field_name}")
             .first()
         )
 

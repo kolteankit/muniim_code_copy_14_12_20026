@@ -9,23 +9,21 @@ from .views import (
 )
 
 urlpatterns = [
-
     # Purchase APIs
     path(
         "purchases/",
         PurchaseListCreateAPIView.as_view(),
         name="purchase-list-create",
     ),
-
     path(
-        "purchases/<int:pk>/",
+        "purchases/<uuid:pk>/",
         PurchaseDetailAPIView.as_view(),
         name="purchase-detail",
     ),
 
     # Purchase PDF APIs
     path(
-        "purchases/<int:pk>/pdf/",
+        "purchases/<uuid:pk>/pdf/",
         PurchasePDFAPIView.as_view(),
         name="purchase-pdf",
     ),
@@ -36,9 +34,8 @@ urlpatterns = [
         PurchaseItemListCreateAPIView.as_view(),
         name="purchase-item-list-create",
     ),
-
     path(
-        "purchase-items/<int:pk>/",
+        "purchase-items/<uuid:pk>/",
         PurchaseItemDetailAPIView.as_view(),
         name="purchase-item-detail",
     ),
