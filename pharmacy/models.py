@@ -34,46 +34,20 @@ class MedicineProfile(TenantModel):
         return f"{self.product.name} Profile ({self.dosage_form})"
 
 
-class ProductBatch(TenantModel):
-    product = models.ForeignKey(
-        "catalog.Product",
-        on_delete=models.PROTECT,
-        related_name="batches",
-    )
-    location = models.ForeignKey(
-        "tenants.Location",
-        on_delete=models.PROTECT,
-        related_name="batches",
-    )
-    batch_number = models.CharField(max_length=50)
-    manufacture_date = models.DateField(blank=True, null=True)
-    expiry_date = models.DateField()
-    purchase_price = models.DecimalField(max_digits=12, decimal_places=2)
-    selling_price = models.DecimalField(max_digits=12, decimal_places=2)
-    mrp = models.DecimalField(max_digits=12, decimal_places=2, default=0)
-    initial_quantity = models.PositiveIntegerField()
-    current_quantity = models.PositiveIntegerField()
+from inventory.models import Batch
 
-    class Meta:
-        ordering = ["expiry_date"]
-        verbose_name_plural = "Product Batches"
-        constraints = [
-            models.UniqueConstraint(
-                fields=["business", "product", "location", "batch_number"],
-                condition=Q(is_active=True),
-                name="unique_active_product_batch_per_location",
-            )
-        ]
-
-    @property
-    def is_expired(self):
-        return self.expiry_date < date.today()
-
-    def __str__(self):
-        return f"{self.product.name} [Batch: {self.batch_number}] Exp: {self.expiry_date}"
+# ProductBatch is an alias to the universal inventory.Batch model
+ProductBatch = Batch
 
 
 class Prescription(TenantModel):
+    invoice = models.ForeignKey(
+        "sales.Invoice",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="prescriptions",
+    )
     doctor_name = models.CharField(max_length=150)
     doctor_registration_no = models.CharField(max_length=50, blank=True, null=True)
     patient_name = models.CharField(max_length=150)

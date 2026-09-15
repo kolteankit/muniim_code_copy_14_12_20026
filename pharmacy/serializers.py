@@ -91,3 +91,11 @@ class PrescriptionSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+    def validate_invoice(self, value):
+        if value:
+            request = self.context.get("request")
+            business_id = getattr(request, "business_id", None) if request else None
+            if business_id and str(value.business_id) != str(business_id):
+                raise serializers.ValidationError("Invoice does not belong to your business.")
+        return value

@@ -2,7 +2,7 @@ from django.db import transaction
 from django.core.exceptions import ValidationError
 from catalog.models import Product
 from tenants.models import Location
-from .models import StockBalance, StockMovement, StockMovementType
+from .models import Batch, StockBalance, StockMovement, StockMovementType
 
 
 @transaction.atomic
@@ -38,8 +38,7 @@ def record_stock_movement(
     # Validate Batch if provided
     batch = None
     if batch_id:
-        from pharmacy.models import ProductBatch
-        batch = ProductBatch.objects.select_for_update().filter(
+        batch = Batch.objects.select_for_update().filter(
             id=batch_id,
             business_id=business_id,
             location_id=location_id,

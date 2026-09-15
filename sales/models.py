@@ -31,13 +31,6 @@ class Invoice(TenantModel):
         null=True,
         blank=True,
     )
-    prescription = models.ForeignKey(
-        "pharmacy.Prescription",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="invoices",
-    )
     invoice_number = models.CharField(
         max_length=50,
         blank=True,
@@ -77,6 +70,10 @@ class Invoice(TenantModel):
         blank=True,
         null=True,
     )
+    metadata = models.JSONField(
+        default=dict,
+        blank=True,
+    )
 
     class Meta:
         ordering = ["-invoice_date", "-created_at"]
@@ -113,7 +110,7 @@ class InvoiceItem(AuditModel):
         related_name="invoice_items",
     )
     batch = models.ForeignKey(
-        "pharmacy.ProductBatch",
+        "inventory.Batch",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
@@ -137,6 +134,10 @@ class InvoiceItem(AuditModel):
     line_total = models.DecimalField(
         max_digits=12,
         decimal_places=2,
+    )
+    metadata = models.JSONField(
+        default=dict,
+        blank=True,
     )
 
     class Meta:

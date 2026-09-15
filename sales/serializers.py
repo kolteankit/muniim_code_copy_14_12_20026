@@ -3,6 +3,9 @@ from .models import Invoice, InvoiceItem
 
 
 class InvoiceSerializer(serializers.ModelSerializer):
+    customer_name = serializers.CharField(source="customer.name", read_only=True)
+    location_name = serializers.CharField(source="location.name", read_only=True)
+
     class Meta:
         model = Invoice
         fields = "__all__"
@@ -36,16 +39,12 @@ class InvoiceSerializer(serializers.ModelSerializer):
                     raise serializers.ValidationError("Customer does not belong to this business.")
         return value
 
-    def validate_prescription(self, value):
-        if value:
-            request = self.context.get("request")
-            if request and hasattr(request, "business_id") and request.business_id:
-                if str(value.business_id) != str(request.business_id):
-                    raise serializers.ValidationError("Prescription does not belong to this business.")
-        return value
-
 
 class InvoiceItemSerializer(serializers.ModelSerializer):
+    product_name = serializers.CharField(source="product.name", read_only=True)
+    product_sku = serializers.CharField(source="product.sku", read_only=True)
+    batch_number = serializers.CharField(source="batch.batch_number", read_only=True)
+
     class Meta:
         model = InvoiceItem
         fields = "__all__"

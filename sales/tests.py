@@ -114,3 +114,57 @@ class SalesMultiTenantTests(TestCase):
         self.assertEqual(res_item.status_code, status.HTTP_400_BAD_REQUEST)
         balance = StockBalance.objects.get(business=self.biz, location=self.location, product=self.product)
         self.assertEqual(balance.quantity, 50)
+
+    def test_create_invoice_with_metadata_and_batch(self):
+        import datetime
+        from inventory.models import Batch
+
+        today = datetime.date.today()
+        batch = Batch.objects.create(
+            business=self.biz,
+            location=self.location,
+            product=self.product,
+            batch_number="BAT-LAP-001",
+            expiry_date=today + datetime.timedelta(days=365),
+            purchase_price=Decimal("500.00"),
+            selling_price=Decimal("700.00"),
+            initial_quantity=20,
+            current_quantity=20,
+        )
+
+        # Create invoice with metadata
+        res_inv = self.client.post(
+            "/api/invoices/",
+            {
+                "location": str(self.location.id),
+                "customer": str(self.customer.id),
+                "invoice_date": "2026-09-15",
+                "metadata": {"sales_channel": "POS", "terminal_id": "T01"},
+            },
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_inv.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res_inv.data["metadata"]["sales_channel"], "POS")
+        inv_id = res_inv.data["id"]
+
+        # Add invoice item with batch
+        res_item = self.client.post(
+            "/api/invoice-items/",
+            {
+                "invoice": inv_id,
+                "product": str(self.product.id),
+                "batch": str(batch.id),
+                "quantity": 5,
+                "unit_price": "700.00",
+                "metadata": {"discount_reason": "Loyalty customer"},
+            },
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_item.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res_item.data["batch_number"], "BAT-LAP-001")
+        self.assertEqual(res_item.data["metadata"]["discount_reason"], "Loyalty customer")
+
+        batch.refresh_from_db()
+        self.assertEqual(batch.current_quantity, 15)

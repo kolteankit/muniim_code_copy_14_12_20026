@@ -71,6 +71,7 @@ class Product(TenantModel):
         default=ProductTrackingType.STANDARD,
     )
     description = models.TextField(blank=True, null=True)
+    attributes = models.JSONField(default=dict, blank=True)
 
     class Meta:
         ordering = ["name"]

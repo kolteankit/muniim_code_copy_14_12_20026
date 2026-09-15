@@ -19,17 +19,17 @@ Default Django table names are shown because no `db_table` override was found.
 | tenants.Location | `tenants_location` | Store/warehouse | UUID `id` | Business, stock, purchases, invoices, batches |
 | catalog.Category | `catalog_category` | Product category | UUID inherited | Business, products |
 | catalog.Unit | `catalog_unit` | Measurement unit | UUID inherited | Business, products |
-| catalog.Product | `catalog_product` | Sellable product | UUID inherited | Category, unit, stock, transactions, pharmacy |
+| catalog.Product | `catalog_product` | Sellable product with dynamic JSON attributes | UUID inherited | Category, unit, stock, transactions, pharmacy |
 | partners.Customer | `partners_customer` | Sales customer | UUID inherited | Business, invoices |
 | partners.Supplier | `partners_supplier` | Purchase supplier | UUID inherited | Business, purchases |
 | inventory.StockBalance | `inventory_stockbalance` | Quantity by location/product | UUID inherited | Business, location, product |
+| inventory.Batch | `inventory_batch` | Universal batch and expiry tracking | UUID inherited | Business, location, product, movements/items |
 | inventory.StockMovement | `inventory_stockmovement` | Stock ledger | UUID | Business, location, product, optional batch |
-| purchases.Purchase | `purchases_purchase` | Purchase header | UUID inherited | Business, location, supplier, items |
-| purchases.PurchaseItem | `purchases_purchaseitem` | Purchase line | UUID | Purchase, product, optional batch |
-| sales.Invoice | `sales_invoice` | Sales invoice header | UUID inherited | Business, location, optional customer/prescription, items |
-| sales.InvoiceItem | `sales_invoiceitem` | Invoice line | UUID | Invoice, product, optional batch |
-| pharmacy.MedicineProfile | `pharmacy_medicineprofile` | Pharmacy metadata | UUID inherited | One-to-one product |
-| pharmacy.ProductBatch | `pharmacy_productbatch` | Batch and expiry stock metadata | UUID inherited | Product, location, movements/items |
+| purchases.Purchase | `purchases_purchase` | Purchase header with metadata | UUID inherited | Business, location, supplier, items |
+| purchases.PurchaseItem | `purchases_purchaseitem` | Purchase line with metadata | UUID | Purchase, product, optional batch |
+| sales.Invoice | `sales_invoice` | Sales invoice header with metadata | UUID inherited | Business, location, optional customer, items |
+| sales.InvoiceItem | `sales_invoiceitem` | Invoice line with metadata | UUID | Invoice, product, optional batch |
+| pharmacy.MedicineProfile | `pharmacy_medicineprofile` | Pharmacy regulatory metadata | UUID inherited | One-to-one product |
 | pharmacy.Prescription | `pharmacy_prescription` | Patient prescription | UUID inherited | Business, items, optional invoice |
 | pharmacy.PrescriptionItem | `pharmacy_prescriptionitem` | Prescribed product line | UUID | Prescription, product |
 

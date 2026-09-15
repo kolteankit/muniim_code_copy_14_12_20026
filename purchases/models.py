@@ -56,6 +56,10 @@ class Purchase(TenantModel):
         blank=True,
         null=True,
     )
+    metadata = models.JSONField(
+        default=dict,
+        blank=True,
+    )
 
     class Meta:
         ordering = ["-purchase_date", "-created_at"]
@@ -89,7 +93,7 @@ class PurchaseItem(AuditModel):
         related_name="purchase_items",
     )
     batch = models.ForeignKey(
-        "pharmacy.ProductBatch",
+        "inventory.Batch",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
@@ -113,6 +117,10 @@ class PurchaseItem(AuditModel):
     line_total = models.DecimalField(
         max_digits=12,
         decimal_places=2,
+    )
+    metadata = models.JSONField(
+        default=dict,
+        blank=True,
     )
 
     class Meta:

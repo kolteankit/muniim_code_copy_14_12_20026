@@ -1,17 +1,18 @@
 from django.db import models
 from rest_framework.views import APIView
 from rest_framework.response import Response
-from rest_framework import status, generics
+from rest_framework import status, generics, viewsets, filters
 from rest_framework.permissions import IsAuthenticated
 from django.core.exceptions import ValidationError
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import extend_schema, extend_schema_view
 
 from core.permissions import IsBusinessMember
 from core.pagination import StandardResultsPagination
 from catalog.models import Product
-from .models import StockBalance, StockMovement, StockMovementType
+from .models import Batch, StockBalance, StockMovement, StockMovementType
 from .services import record_stock_movement
 from .serializers import (
+    BatchSerializer,
     StockBalanceSerializer,
     StockMovementSerializer,
     StockAdjustmentSerializer,
@@ -217,3 +218,53 @@ class LowStockView(generics.ListAPIView):
             is_active=True,
             quantity__lte=models.F("product__reorder_level"),
         ).select_related("product", "location")
+
+
+@extend_schema_view(
+    list=extend_schema(tags=["Inventory / Batches"]),
+    create=extend_schema(tags=["Inventory / Batches"]),
+    retrieve=extend_schema(tags=["Inventory / Batches"]),
+    update=extend_schema(tags=["Inventory / Batches"]),
+    partial_update=extend_schema(tags=["Inventory / Batches"]),
+    destroy=extend_schema(tags=["Inventory / Batches"]),
+)
+class BatchViewSet(viewsets.ModelViewSet):
+    serializer_class = BatchSerializer
+    pagination_class = StandardResultsPagination
+    permission_classes = [IsAuthenticated, IsBusinessMember]
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ["batch_number", "product__name"]
+    ordering_fields = ["expiry_date", "current_quantity", "created_at"]
+    ordering = ["expiry_date"]
+
+    def get_queryset(self):
+        business_id = getattr(self.request, "business_id", None)
+        if not business_id or not self.request.user.is_authenticated:
+            return Batch.objects.none()
+
+        qs = Batch.objects.filter(
+            business_id=business_id,
+            is_active=True,
+        ).select_related("product", "location")
+
+        product_id = self.request.query_params.get("product_id")
+        location_id = self.request.query_params.get("location_id")
+        if product_id:
+            qs = qs.filter(product_id=product_id)
+        if location_id:
+            qs = qs.filter(location_id=location_id)
+        return qs
+
+    def perform_create(self, serializer):
+        serializer.save(
+            business_id=self.request.business_id,
+            created_by=self.request.user,
+            is_active=True,
+        )
+
+    def perform_update(self, serializer):
+        serializer.save(updated_by=self.request.user)
+
+    def perform_destroy(self, instance):
+        instance.is_active = False
+        instance.save(update_fields=["is_active"])

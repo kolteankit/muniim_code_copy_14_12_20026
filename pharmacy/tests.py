@@ -102,3 +102,30 @@ class PharmacyTests(TestCase):
         results = resp.data["results"]
         self.assertEqual(results[0]["batch_number"], "BATCH-001")
         self.assertEqual(results[1]["batch_number"], "BATCH-002")
+
+    def test_prescription_creation_and_invoice_link(self):
+        from sales.models import Invoice
+        invoice = Invoice.objects.create(
+            business=self.pharma_biz,
+            location=self.pharma_loc,
+            invoice_date=datetime.date.today(),
+            total_amount=Decimal("150.00"),
+        )
+        resp = self.client_pharma.post(
+            "/api/pharmacy/prescriptions/",
+            {
+                "invoice": str(invoice.id),
+                "doctor_name": "Dr. House",
+                "doctor_registration_no": "REG-9999",
+                "patient_name": "John Doe",
+                "patient_phone": "9876543210",
+                "patient_age": 45,
+                "patient_gender": "Male",
+                "prescription_date": "2026-09-15",
+                "notes": "Take with warm water",
+            },
+            HTTP_X_BUSINESS_ID=str(self.pharma_biz.id),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(str(resp.data["invoice"]), str(invoice.id))
+        self.assertEqual(resp.data["doctor_name"], "Dr. House")

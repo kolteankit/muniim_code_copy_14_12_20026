@@ -1,5 +1,7 @@
 import uuid
+import datetime
 from django.db import models
+from django.db.models import Q
 from django.conf import settings
 from core.models import AuditModel, TenantModel
 
@@ -12,6 +14,45 @@ class StockMovementType(models.TextChoices):
     TRANSFER_IN = "TRANSFER_IN", "Transfer In"
     TRANSFER_OUT = "TRANSFER_OUT", "Transfer Out"
     RETURN_IN = "RETURN_IN", "Return In"
+
+
+class Batch(TenantModel):
+    product = models.ForeignKey(
+        "catalog.Product",
+        on_delete=models.PROTECT,
+        related_name="batches",
+    )
+    location = models.ForeignKey(
+        "tenants.Location",
+        on_delete=models.PROTECT,
+        related_name="batches",
+    )
+    batch_number = models.CharField(max_length=50)
+    manufacture_date = models.DateField(blank=True, null=True)
+    expiry_date = models.DateField()
+    purchase_price = models.DecimalField(max_digits=12, decimal_places=2)
+    selling_price = models.DecimalField(max_digits=12, decimal_places=2)
+    mrp = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    initial_quantity = models.PositiveIntegerField()
+    current_quantity = models.PositiveIntegerField()
+
+    class Meta:
+        ordering = ["expiry_date"]
+        verbose_name_plural = "Batches"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["business", "product", "location", "batch_number"],
+                condition=Q(is_active=True),
+                name="unique_active_batch_per_location",
+            )
+        ]
+
+    @property
+    def is_expired(self):
+        return self.expiry_date < datetime.date.today()
+
+    def __str__(self):
+        return f"{self.product.name} [Batch: {self.batch_number}] Exp: {self.expiry_date}"
 
 
 class StockBalance(TenantModel):
@@ -63,7 +104,7 @@ class StockMovement(AuditModel):
         related_name="stock_movements",
     )
     batch = models.ForeignKey(
-        "pharmacy.ProductBatch",
+        Batch,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,

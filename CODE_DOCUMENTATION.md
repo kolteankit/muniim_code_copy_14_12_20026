@@ -47,14 +47,14 @@ mini_erp/
 ├── config/                            # Settings, root URLs, ASGI, WSGI
 ├── core/                              # Abstract models, middleware, permissions, errors, pagination
 ├── accounts/                          # User and authentication
-├── tenants/                           # Businesses, members, locations
-├── catalog/                           # Categories, units, products
+├── tenants/                           # Businesses, members, locations, feature capability matrix
+├── catalog/                           # Categories, units, products (with dynamic JSON attributes)
 ├── partners/                          # Customers and suppliers
-├── inventory/                         # Stock balances and movement ledger
-├── purchases/                         # Purchases and purchase items
-├── sales/                             # Invoices and invoice items
+├── inventory/                         # Stock balances, universal batches, and movement ledger
+├── purchases/                         # Purchases and purchase items (with metadata)
+├── sales/                             # Invoices and invoice items (with metadata)
 ├── reports/                           # Reporting queries and response serializers
-├── pharmacy/                          # Medicine, batch, and prescription records
+├── pharmacy/                          # Medicine profiles and prescriptions (vertical pluggable module)
 ├── static/                            # Static source directory
 ├── templates/invoice_template.html    # Present template; PDF services use ReportLab directly
 └── *.md                               # Documentation
@@ -98,11 +98,11 @@ Customer and supplier list/detail APIViews require authentication and active mem
 
 ### Inventory
 
-`StockBalance` stores quantity per business/location/product, and `StockMovement` is an append-only ledger. `record_stock_movement` is atomic, validates ownership, locks or creates the balance, validates optional batches, rejects non-positive quantities and insufficient outbound stock, updates batch quantity when supplied, and records before/after quantities. APIs support manual in/out, count adjustment, current stock, history, and low-stock queries.
+`StockBalance` stores quantity per business/location/product, `Batch` stores universal batch/expiry tracking for any business with batch tracking enabled, and `StockMovement` is an append-only ledger. `record_stock_movement` is atomic, validates ownership, locks or creates the balance, validates optional batches, rejects non-positive quantities and insufficient outbound stock, updates batch quantity when supplied, and records before/after quantities. APIs support batch CRUD (`/api/inventory/batches/`), manual in/out, count adjustment, current stock, history, and low-stock queries.
 
 ### Purchases and Sales
 
-Purchase and invoice headers are business/location scoped. Adding a purchase item computes `line_total`, records `PURCHASE_IN`, and recalculates totals. Adding an invoice item computes `line_total`, records `SALE_OUT`, and recalculates totals. Deletes soft-delete records and reverse stock through adjustment ledger entries. Both domains generate ReportLab PDFs. Current URLs expose item list/create/retrieve/delete; item PUT/PATCH routes are not present.
+Purchase and invoice headers are business/location scoped with dynamic `metadata` JSONFields for arbitrary vertical tags. Adding a purchase item computes `line_total`, records `PURCHASE_IN`, and recalculates totals. Adding an invoice item computes `line_total`, records `SALE_OUT`, and recalculates totals. Core sales and purchases models are completely decoupled from vertical domains (no foreign keys to pharmacy). Both domains generate ReportLab PDFs.
 
 ### Reports
 
@@ -110,7 +110,7 @@ Reports has no database model. Its repository aggregates active, business-scoped
 
 ### Pharmacy
 
-Pharmacy ViewSets require authentication, active membership, and `IsPharmacyBusiness`. Medicine profiles are one-to-one with products; batches are location/product scoped and ordered by expiry; prescriptions contain prescription items. Batch quantity is updated by inventory service calls when a batch is supplied. Non-pharmacy businesses receive 403.
+Pharmacy is an isolated vertical pluggable module. Pharmacy ViewSets require authentication, active membership, and `IsPharmacyBusiness` (or the `has_prescriptions` feature flag). Medicine profiles provide regulatory data one-to-one with products; prescriptions link to sales invoices and contain prescription items. Generic batch tracking is delegated to core `inventory.Batch`. Non-pharmacy businesses without pharmacy capabilities receive 403 on pharmacy routes.
 
 ### Core
 

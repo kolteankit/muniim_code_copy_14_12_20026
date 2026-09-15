@@ -86,10 +86,11 @@ Verify duplicate active category names, unit short names, product SKUs, and prod
 
 Create a customer and supplier with `POST /api/customers/` and `POST /api/suppliers/`. The code is generated when omitted. List with `search`, `page`, and `page_size`; verify the custom pagination fields. Verify detail, PUT/PATCH, and soft delete. A phone with fewer than seven digits after digit extraction should fail validation. A protected related customer/supplier delete returns 409.
 
-## 5. Inventory
+## 5. Inventory and Universal Batch Tracking
 
 Use a business-owned active location and product.
 
+- `GET/POST /api/inventory/batches/` with `product`, `location`, `batch_number`, `expiry_date`, `purchase_price`, `selling_price`, and `initial_quantity`. Works for any industry (FMCG, Grocery, Dairy, Chemicals, Pharmacy).
 - `POST /api/inventory/stock-in/` with `location_id`, `product_id`, `quantity`, optional `batch_id` and `remarks`.
 - `GET /api/inventory/current-stock/` with optional `location_id` and `product_id`.
 - `POST /api/inventory/stock-out/` with the same movement body.
@@ -102,25 +103,21 @@ Verify every successful movement changes `StockBalance` and creates `StockMoveme
 ## 6. Purchase-to-stock test
 
 1. Create a supplier and location.
-2. `POST /api/purchases/` with `location`, `supplier`, and `purchase_date`.
-3. `POST /api/purchase-items/` with `purchase`, `product`, `quantity`, and `unit_price`, plus optional discount/tax/batch.
+2. `POST /api/purchases/` with `location`, `supplier`, `purchase_date`, and optional `metadata`.
+3. `POST /api/purchase-items/` with `purchase`, `product`, `quantity`, `unit_price`, plus optional `discount_amount`/`tax_amount`/`batch`/`metadata`.
 4. Verify stock increases, a `PURCHASE_IN` movement exists, line total is calculated, and purchase totals are recalculated.
 5. `GET /api/purchases/<id>/pdf/` and verify an `application/pdf` attachment.
 6. Delete the item or purchase and verify stock is reversed and source records become inactive.
 
-The current API has no purchase-item PUT/PATCH route; do not test one as an implemented endpoint.
-
 ## 7. Sales-to-stock test
 
 1. Create a customer and seed stock through inventory or a purchase.
-2. `POST /api/invoices/` with location, optional customer/prescription, and invoice date.
-3. `POST /api/invoice-items/` with invoice, product, quantity, and unit price.
+2. `POST /api/invoices/` with `location`, optional `customer`, `invoice_date`, and optional `metadata`.
+3. `POST /api/invoice-items/` with `invoice`, `product`, `quantity`, `unit_price`, and optional `batch`/`metadata`.
 4. Verify stock decreases, a `SALE_OUT` movement exists, line total is calculated, and invoice totals are recalculated.
 5. Try a quantity larger than stock and verify 400 with unchanged balance.
 6. Test PDF output at `/api/invoices/<id>/pdf/`.
 7. Delete item/invoice and verify inbound reversal and soft deletion.
-
-The current API has no invoice-item PUT/PATCH route.
 
 ## 8. Reports
 
@@ -133,24 +130,26 @@ With a business header, call:
 - `/api/reports/dashboard-summary/`
 - `/api/reports/recent-invoices/`
 
-Verify all results exclude another business. Report responses are direct objects and do not use the same pagination or `data` wrapper as authentication.
+Verify all results exclude another business. Report responses are direct objects.
 
 ## 9. Pharmacy
 
-Create a business with `industry_type=PHARMACY`. Then test:
+Create a business with `industry_type=PHARMACY` or `features={"has_prescriptions": true}`. Then test:
 
 - `/api/pharmacy/medicine-profiles/` and alias `/api/pharmacy/medicines/`;
-- `/api/pharmacy/batches/` with optional `product_id` and `location_id`;
-- `/api/pharmacy/prescriptions/`.
+- `/api/pharmacy/batches/` (aliased to `/api/inventory/batches/`);
+- `/api/pharmacy/prescriptions/` with optional `invoice` link.
 
-Verify a product/location from another business is rejected. Verify a general-retail business receives 403. Batch listing is ordered by expiry; automatic FEFO stock selection is not implemented in the inspected service code.
+Verify a non-pharmacy business without prescription capability receives 403.
 
 ## 10. Automated tests
 
-Run:
+For the full testing matrix, CI/CD pipeline configuration, and step-by-step test commands, see [API_TESTING_AND_INTEGRATION_GUIDE.md](API_TESTING_AND_INTEGRATION_GUIDE.md).
+
+Run the full suite:
 
 ```powershell
-python manage.py test
+.\venv\Scripts\python manage.py test -v 2
 ```
 
-The repository includes tests for accounts, tenants, catalog, partners, inventory, purchases, sales, reports, pharmacy, and core isolation/middleware behavior. Do not claim a passing test suite until the command completes in an environment with the configured database dependencies.
+All 50 unit and integration tests across all modules should pass with 0 failures and 0 errors.

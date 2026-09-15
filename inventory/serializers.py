@@ -1,7 +1,40 @@
 from rest_framework import serializers
-from .models import StockBalance, StockMovement
+from .models import Batch, StockBalance, StockMovement
 from catalog.models import Product
 from tenants.models import Location
+
+
+class BatchSerializer(serializers.ModelSerializer):
+    product_name = serializers.CharField(source="product.name", read_only=True)
+    location_name = serializers.CharField(source="location.name", read_only=True)
+    is_expired = serializers.BooleanField(read_only=True)
+
+    class Meta:
+        model = Batch
+        fields = "__all__"
+        read_only_fields = [
+            "id",
+            "business",
+            "is_active",
+            "created_by",
+            "updated_by",
+            "created_at",
+            "updated_at",
+        ]
+
+    def validate_product(self, value):
+        request = self.context.get("request")
+        business_id = getattr(request, "business_id", None) if request else None
+        if business_id and str(value.business_id) != str(business_id):
+            raise serializers.ValidationError("Product does not belong to your business.")
+        return value
+
+    def validate_location(self, value):
+        request = self.context.get("request")
+        business_id = getattr(request, "business_id", None) if request else None
+        if business_id and str(value.business_id) != str(business_id):
+            raise serializers.ValidationError("Location does not belong to your business.")
+        return value
 
 
 class StockBalanceSerializer(serializers.ModelSerializer):
@@ -46,6 +79,10 @@ class StockMovementSerializer(serializers.Serializer):
 
         if not Product.objects.filter(id=attrs["product_id"], business_id=business_id, is_active=True).exists():
             raise serializers.ValidationError({"product_id": "Product does not belong to your business."})
+
+        batch_id = attrs.get("batch_id")
+        if batch_id and not Batch.objects.filter(id=batch_id, business_id=business_id, location_id=attrs["location_id"], product_id=attrs["product_id"], is_active=True).exists():
+            raise serializers.ValidationError({"batch_id": "Batch does not exist at this location for the specified product."})
 
         return attrs
 

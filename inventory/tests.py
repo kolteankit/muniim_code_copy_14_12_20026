@@ -120,3 +120,77 @@ class InventoryMultiTenantTests(TestCase):
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(len(resp.data["results"]), 1)
         self.assertEqual(resp.data["results"][0]["quantity"], 25)
+
+    def test_universal_batch_creation_and_stock_flow(self):
+        import datetime
+        from inventory.models import Batch
+
+        today = datetime.date.today()
+        # Non-pharmacy FMCG business can create a batch via API
+        fmcg_biz = Business.objects.create(name="Fresh Grocery", owner=self.user, industry_type=IndustryType.FMCG_GROCERY)
+        BusinessMember.objects.create(business=fmcg_biz, user=self.user, role=MemberRole.OWNER)
+        fmcg_loc = Location.objects.create(business=fmcg_biz, name="Grocery Store", is_default=True)
+        cat = Category.objects.create(business=fmcg_biz, name="Dairy")
+        unit = Unit.objects.create(business=fmcg_biz, name="Packet", short_name="PKT")
+        milk = Product.objects.create(
+            business=fmcg_biz,
+            name="Organic Whole Milk 1L",
+            sku="MILK-001",
+            category=cat,
+            unit=unit,
+            purchase_price=Decimal("40.00"),
+            selling_price=Decimal("60.00"),
+        )
+
+        # 1. Create batch via API
+        resp = self.client.post(
+            "/api/inventory/batches/",
+            {
+                "product": str(milk.id),
+                "location": str(fmcg_loc.id),
+                "batch_number": "BATCH-MILK-101",
+                "expiry_date": str(today + datetime.timedelta(days=7)),
+                "purchase_price": "40.00",
+                "selling_price": "60.00",
+                "mrp": "60.00",
+                "initial_quantity": 50,
+                "current_quantity": 50,
+            },
+            HTTP_X_BUSINESS_ID=str(fmcg_biz.id),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        batch_id = resp.data["id"]
+
+        # 2. Stock In with batch
+        resp_stock_in = self.client.post(
+            "/api/inventory/stock-in/",
+            {
+                "location_id": str(fmcg_loc.id),
+                "product_id": str(milk.id),
+                "batch_id": batch_id,
+                "quantity": 20,
+                "remarks": "Received fresh batch",
+            },
+            HTTP_X_BUSINESS_ID=str(fmcg_biz.id),
+        )
+        self.assertEqual(resp_stock_in.status_code, status.HTTP_200_OK)
+
+        batch = Batch.objects.get(id=batch_id)
+        self.assertEqual(batch.current_quantity, 70)
+
+        # 3. Stock Out with batch
+        resp_stock_out = self.client.post(
+            "/api/inventory/stock-out/",
+            {
+                "location_id": str(fmcg_loc.id),
+                "product_id": str(milk.id),
+                "batch_id": batch_id,
+                "quantity": 15,
+                "remarks": "Sold fresh batch",
+            },
+            HTTP_X_BUSINESS_ID=str(fmcg_biz.id),
+        )
+        self.assertEqual(resp_stock_out.status_code, status.HTTP_200_OK)
+
+        batch.refresh_from_db()
+        self.assertEqual(batch.current_quantity, 55)

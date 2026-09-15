@@ -4,8 +4,8 @@ from tenants.models import Business
 
 class IsPharmacyBusiness(BasePermission):
     """
-    Grants access only if the current active business (request.business_id) has industry_type == "PHARMACY".
-    General retail or other business types will receive 403 Forbidden.
+    Grants access if the current active business has industry_type == "PHARMACY" or has prescription capability.
+    General retail or other non-pharmacy business types will receive 403 Forbidden.
     """
     message = "Pharmacy endpoints are only accessible to businesses registered with industry type 'PHARMACY'."
 
@@ -14,8 +14,5 @@ class IsPharmacyBusiness(BasePermission):
         if not business_id:
             return False
 
-        return Business.objects.filter(
-            id=business_id,
-            industry_type="PHARMACY",
-            is_active=True,
-        ).exists()
+        business = Business.objects.filter(id=business_id, is_active=True).first()
+        return bool(business and business.is_pharmacy)

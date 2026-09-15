@@ -113,3 +113,44 @@ class CatalogMultiTenantTests(TestCase):
         )
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("category", str(resp.data).lower())
+
+    def test_product_dynamic_attributes_for_different_industries(self):
+        cat_apparel = Category.objects.create(business=self.biz_a, name="Apparel")
+        unit_pcs = Unit.objects.create(business=self.biz_a, name="Piece", short_name="PCS")
+
+        # 1. Create Apparel product with size, color, fit attributes
+        apparel_payload = {
+            "name": "Men Slim Fit Jeans",
+            "sku": "JNS-SLIM-01",
+            "category": str(cat_apparel.id),
+            "unit": str(unit_pcs.id),
+            "purchase_price": "800.00",
+            "selling_price": "1499.00",
+            "attributes": {
+                "size": "32",
+                "color": "Dark Blue",
+                "fit": "Slim",
+                "gender": "Men",
+            },
+        }
+        resp = self.client_a.post(
+            "/api/catalog/products/",
+            apparel_payload,
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(resp.data["attributes"]["size"], "32")
+        self.assertEqual(resp.data["attributes"]["color"], "Dark Blue")
+
+        prod_id = resp.data["id"]
+
+        # 2. Update attributes
+        resp_patch = self.client_a.patch(
+            f"/api/catalog/products/{prod_id}/",
+            {"attributes": {"size": "32", "color": "Dark Blue", "fit": "Slim", "gender": "Men", "season": "Summer 2026"}},
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(resp_patch.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp_patch.data["attributes"]["season"], "Summer 2026")

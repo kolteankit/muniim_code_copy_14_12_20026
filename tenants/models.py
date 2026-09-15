@@ -7,6 +7,56 @@ from django.db.models import Q
 class IndustryType(models.TextChoices):
     GENERAL_RETAIL = "GENERAL_RETAIL", "General Retail"
     PHARMACY = "PHARMACY", "Pharmacy"
+    FMCG_GROCERY = "FMCG_GROCERY", "FMCG / Grocery"
+    APPAREL = "APPAREL", "Apparel & Fashion"
+    ELECTRONICS = "ELECTRONICS", "Electronics"
+    RESTAURANT = "RESTAURANT", "Restaurant / F&B"
+
+
+DEFAULT_FEATURES = {
+    IndustryType.GENERAL_RETAIL: {
+        "track_batches": False,
+        "track_expiry": False,
+        "has_prescriptions": False,
+        "has_variants": False,
+        "track_serials": False,
+    },
+    IndustryType.PHARMACY: {
+        "track_batches": True,
+        "track_expiry": True,
+        "has_prescriptions": True,
+        "has_variants": False,
+        "track_serials": False,
+    },
+    IndustryType.FMCG_GROCERY: {
+        "track_batches": True,
+        "track_expiry": True,
+        "has_prescriptions": False,
+        "has_variants": False,
+        "track_serials": False,
+    },
+    IndustryType.APPAREL: {
+        "track_batches": False,
+        "track_expiry": False,
+        "has_prescriptions": False,
+        "has_variants": True,
+        "track_serials": False,
+    },
+    IndustryType.ELECTRONICS: {
+        "track_batches": False,
+        "track_expiry": False,
+        "has_prescriptions": False,
+        "has_variants": False,
+        "track_serials": True,
+    },
+    IndustryType.RESTAURANT: {
+        "track_batches": True,
+        "track_expiry": True,
+        "has_prescriptions": False,
+        "has_variants": False,
+        "track_serials": False,
+    },
+}
 
 
 class MemberRole(models.TextChoices):
@@ -33,6 +83,7 @@ class Business(models.Model):
         choices=IndustryType.choices,
         default=IndustryType.GENERAL_RETAIL
     )
+    features = models.JSONField(default=dict, blank=True)
     phone = models.CharField(max_length=20, blank=True, null=True)
     email = models.EmailField(blank=True, null=True)
     address_line1 = models.CharField(max_length=200, blank=True, null=True)
@@ -52,9 +103,20 @@ class Business(models.Model):
         ordering = ["-created_at"]
         verbose_name_plural = "Businesses"
 
+    def has_feature(self, feature_name: str) -> bool:
+        if isinstance(self.features, dict) and feature_name in self.features:
+            return bool(self.features[feature_name])
+        defaults = DEFAULT_FEATURES.get(self.industry_type, {})
+        return bool(defaults.get(feature_name, False))
+
     @property
     def is_pharmacy(self):
-        return self.industry_type == "PHARMACY"
+        return self.industry_type == IndustryType.PHARMACY or self.has_feature("has_prescriptions")
+
+    def save(self, *args, **kwargs):
+        if not self.features:
+            self.features = DEFAULT_FEATURES.get(self.industry_type, {}).copy()
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return self.name

@@ -345,6 +345,53 @@ class TenantFoundationTests(TestCase):
         )
         self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
 
+    # =========================================================================
+    # 4. CAPABILITY & FEATURE FLAG MATRIX TESTS
+    # =========================================================================
+
+    def test_business_industry_presets_and_feature_flags(self):
+        # 1. Pharmacy has prescriptions and batches enabled
+        self.assertTrue(self.biz_b.has_feature("track_batches"))
+        self.assertTrue(self.biz_b.has_feature("has_prescriptions"))
+        self.assertTrue(self.biz_b.is_pharmacy)
+
+        # 2. General Retail has no prescriptions
+        self.assertFalse(self.biz_a.has_feature("has_prescriptions"))
+        self.assertFalse(self.biz_a.is_pharmacy)
+
+        # 3. Create Apparel business via API
+        resp_apparel = self.client_owner_a.post(
+            "/api/tenants/businesses/",
+            {
+                "name": "Fashion Studio",
+                "industry_type": "APPAREL",
+            },
+            format="json",
+        )
+        self.assertEqual(resp_apparel.status_code, status.HTTP_201_CREATED)
+        apparel_biz = Business.objects.get(id=resp_apparel.data["id"])
+        self.assertTrue(apparel_biz.has_feature("has_variants"))
+        self.assertFalse(apparel_biz.has_feature("has_prescriptions"))
+
+        # 4. Create Electronics business with customized features
+        resp_elec = self.client_owner_a.post(
+            "/api/tenants/businesses/",
+            {
+                "name": "Gadget World",
+                "industry_type": "ELECTRONICS",
+                "features": {
+                    "track_serials": True,
+                    "track_batches": True,
+                    "has_prescriptions": False,
+                },
+            },
+            format="json",
+        )
+        self.assertEqual(resp_elec.status_code, status.HTTP_201_CREATED)
+        elec_biz = Business.objects.get(id=resp_elec.data["id"])
+        self.assertTrue(elec_biz.has_feature("track_serials"))
+        self.assertTrue(elec_biz.has_feature("track_batches"))
+
 
 class CurrentBusinessResolverUnitTests(SimpleTestCase):
     def setUp(self):
