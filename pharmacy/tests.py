@@ -129,3 +129,188 @@ class PharmacyTests(TestCase):
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
         self.assertEqual(str(resp.data["invoice"]), str(invoice.id))
         self.assertEqual(resp.data["doctor_name"], "Dr. House")
+
+    def test_pharmacy_full_stock_lifecycle_flow_and_pdf_generation(self):
+        from partners.models import Supplier, Customer
+        from inventory.models import StockBalance
+        from inventory.services import record_stock_movement
+        from inventory.models import StockMovementType
+
+        # 1. Setup Supplier & Customer
+        supplier = Supplier.objects.create(
+            business=self.pharma_biz,
+            name="Pharma Distributor",
+            email="dist@test.com",
+            phone="9876543211",
+        )
+        customer = Customer.objects.create(
+            business=self.pharma_biz,
+            name="Patient Jane",
+            email="jane@test.com",
+            phone="9876543212",
+        )
+
+        # 2. Step 1: Create Pharmacy Batch and initial stock of 100
+        today = datetime.date.today()
+        batch_resp = self.client_pharma.post(
+            "/api/pharmacy/batches/",
+            {
+                "product": str(self.medicine_product.id),
+                "location": str(self.pharma_loc.id),
+                "batch_number": "BATCH-LIFECYCLE-001",
+                "expiry_date": str(today + datetime.timedelta(days=180)),
+                "purchase_price": "15.00",
+                "selling_price": "30.00",
+                "mrp": "35.00",
+                "initial_quantity": 100,
+                "current_quantity": 100,
+            },
+            HTTP_X_BUSINESS_ID=str(self.pharma_biz.id),
+        )
+        self.assertEqual(batch_resp.status_code, status.HTTP_201_CREATED)
+        batch_id = batch_resp.data["id"]
+
+        # Record opening stock movement
+        record_stock_movement(
+            business_id=self.pharma_biz.id,
+            location_id=self.pharma_loc.id,
+            product_id=self.medicine_product.id,
+            quantity=100,
+            movement_type=StockMovementType.ADJUSTMENT_IN,
+            batch_id=batch_id,
+            user=self.pharmacy_user,
+        )
+
+        # Verify Initial Stock = 100
+        balance = StockBalance.objects.get(business=self.pharma_biz, location=self.pharma_loc, product=self.medicine_product)
+        self.assertEqual(balance.quantity, 100)
+
+        # 3. Step 2: Purchase 1 = +50 -> Current Stock = 150
+        res_pur1 = self.client_pharma.post(
+            "/api/purchases/",
+            {
+                "location": str(self.pharma_loc.id),
+                "supplier": str(supplier.id),
+                "purchase_date": str(today),
+            },
+            HTTP_X_BUSINESS_ID=str(self.pharma_biz.id),
+        )
+        self.assertEqual(res_pur1.status_code, status.HTTP_201_CREATED)
+        pur1_id = res_pur1.data["id"]
+
+        res_pitem1 = self.client_pharma.post(
+            "/api/purchase-items/",
+            {
+                "purchase": pur1_id,
+                "product": str(self.medicine_product.id),
+                "batch": batch_id,
+                "quantity": 50,
+                "unit_price": "15.00",
+            },
+            HTTP_X_BUSINESS_ID=str(self.pharma_biz.id),
+        )
+        self.assertEqual(res_pitem1.status_code, status.HTTP_201_CREATED)
+
+        balance.refresh_from_db()
+        self.assertEqual(balance.quantity, 150)
+
+        # 4. Step 3: Purchase 2 = +40 -> Current Stock = 190
+        res_pur2 = self.client_pharma.post(
+            "/api/purchases/",
+            {
+                "location": str(self.pharma_loc.id),
+                "supplier": str(supplier.id),
+                "purchase_date": str(today),
+            },
+            HTTP_X_BUSINESS_ID=str(self.pharma_biz.id),
+        )
+        self.assertEqual(res_pur2.status_code, status.HTTP_201_CREATED)
+        pur2_id = res_pur2.data["id"]
+
+        res_pitem2 = self.client_pharma.post(
+            "/api/purchase-items/",
+            {
+                "purchase": pur2_id,
+                "product": str(self.medicine_product.id),
+                "batch": batch_id,
+                "quantity": 40,
+                "unit_price": "15.00",
+            },
+            HTTP_X_BUSINESS_ID=str(self.pharma_biz.id),
+        )
+        self.assertEqual(res_pitem2.status_code, status.HTTP_201_CREATED)
+
+        balance.refresh_from_db()
+        self.assertEqual(balance.quantity, 190)
+
+        # 5. Step 4: Invoice Item = 191 -> 400 Insufficient Stock -> Stock remains 190
+        res_inv = self.client_pharma.post(
+            "/api/invoices/",
+            {
+                "location": str(self.pharma_loc.id),
+                "customer": str(customer.id),
+                "invoice_date": str(today),
+            },
+            HTTP_X_BUSINESS_ID=str(self.pharma_biz.id),
+        )
+        self.assertEqual(res_inv.status_code, status.HTTP_201_CREATED)
+        inv_id = res_inv.data["id"]
+
+        res_item_fail = self.client_pharma.post(
+            "/api/invoice-items/",
+            {
+                "invoice": inv_id,
+                "product": str(self.medicine_product.id),
+                "batch": batch_id,
+                "quantity": 191,
+                "unit_price": "30.00",
+            },
+            HTTP_X_BUSINESS_ID=str(self.pharma_biz.id),
+        )
+        self.assertEqual(res_item_fail.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("insufficient stock", str(res_item_fail.data).lower())
+
+        balance.refresh_from_db()
+        self.assertEqual(balance.quantity, 190)
+
+        # 6. Step 5: Invoice Item = 190 -> Sale successful -> Current Stock = 0
+        res_item_success = self.client_pharma.post(
+            "/api/invoice-items/",
+            {
+                "invoice": inv_id,
+                "product": str(self.medicine_product.id),
+                "batch": batch_id,
+                "quantity": 190,
+                "unit_price": "30.00",
+            },
+            HTTP_X_BUSINESS_ID=str(self.pharma_biz.id),
+        )
+        self.assertEqual(res_item_success.status_code, status.HTTP_201_CREATED)
+
+        balance.refresh_from_db()
+        self.assertEqual(balance.quantity, 0)
+
+        # 7. Step 6: Create Prescription linked to invoice
+        res_presc = self.client_pharma.post(
+            "/api/pharmacy/prescriptions/",
+            {
+                "invoice": inv_id,
+                "doctor_name": "Dr. House",
+                "doctor_registration_no": "REG-12345",
+                "patient_name": "Patient Jane",
+                "patient_phone": "9876543212",
+                "prescription_date": str(today),
+            },
+            HTTP_X_BUSINESS_ID=str(self.pharma_biz.id),
+        )
+        self.assertEqual(res_presc.status_code, status.HTTP_201_CREATED)
+
+        # 8. Step 7: Generate Invoice PDF
+        res_pdf = self.client_pharma.get(
+            f"/api/invoices/{inv_id}/pdf/",
+            HTTP_X_BUSINESS_ID=str(self.pharma_biz.id),
+        )
+        self.assertEqual(res_pdf.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_pdf["Content-Type"], "application/pdf")
+        self.assertTrue(len(b"".join(res_pdf.streaming_content)) > 0)
+
