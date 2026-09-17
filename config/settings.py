@@ -227,7 +227,24 @@ SIMPLE_JWT = {
     'BLACKLIST_AFTER_ROTATION': True,
 }
 
-SPECTACULAR_SETTINGS = {'TITLE': 'Mini ERP API', 'VERSION': '1.0.0'}
+SPECTACULAR_SETTINGS = {
+    'TITLE': 'Mini ERP API',
+    'VERSION': '1.0.0',
+    'APPEND_COMPONENTS': {
+        'securitySchemes': {
+            'BusinessIdAuth': {
+                'type': 'apiKey',
+                'in': 'header',
+                'name': 'X-Business-Id',
+                'description': 'Enter your active Business UUID (e.g. from /api/tenants/my-businesses/)',
+            }
+        }
+    },
+    'SECURITY': [
+        {'jwtAuth': []},
+        {'BusinessIdAuth': []},
+    ],
+}
 
 # CORS_ALLOWED_ORIGINS = config(
 #     "CORS_ALLOWED_ORIGINS",

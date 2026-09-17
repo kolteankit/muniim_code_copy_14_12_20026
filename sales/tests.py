@@ -168,3 +168,25 @@ class SalesMultiTenantTests(TestCase):
 
         batch.refresh_from_db()
         self.assertEqual(batch.current_quantity, 15)
+
+    def test_download_invoice_pdf_accept_header(self):
+        res_inv = self.client.post(
+            "/api/invoices/",
+            {
+                "location": str(self.location.id),
+                "customer": str(self.customer.id),
+                "invoice_date": "2026-09-15",
+            },
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_inv.status_code, status.HTTP_201_CREATED)
+        inv_id = res_inv.data["id"]
+
+        # Request PDF with Accept: application/pdf (like Swagger or browser does)
+        res_pdf = self.client.get(
+            f"/api/invoices/{inv_id}/pdf/",
+            HTTP_ACCEPT="application/pdf",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_pdf.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_pdf["Content-Type"], "application/pdf")

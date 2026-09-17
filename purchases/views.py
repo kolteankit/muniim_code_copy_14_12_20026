@@ -9,6 +9,8 @@ from rest_framework.exceptions import ValidationError
 from drf_spectacular.utils import extend_schema, OpenApiResponse, OpenApiTypes
 
 from core.permissions import IsBusinessMember
+from core.renderers import PDFRenderer
+from rest_framework.renderers import JSONRenderer
 from .serializers import PurchaseSerializer, PurchaseItemSerializer
 from .services import PurchaseService, PurchaseItemService
 
@@ -171,6 +173,7 @@ class PurchaseDetailAPIView(APIView):
 
 class PurchasePDFAPIView(APIView):
     permission_classes = [IsAuthenticated, IsBusinessMember]
+    renderer_classes = [PDFRenderer, JSONRenderer]
 
     @extend_schema(
         tags=["Purchases"],

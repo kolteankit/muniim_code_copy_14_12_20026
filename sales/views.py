@@ -9,6 +9,8 @@ from rest_framework.exceptions import ValidationError
 from drf_spectacular.utils import extend_schema, OpenApiResponse, OpenApiTypes
 
 from core.permissions import IsBusinessMember
+from core.renderers import PDFRenderer
+from rest_framework.renderers import JSONRenderer
 from .serializers import InvoiceSerializer, InvoiceItemSerializer
 from .services import InvoiceService, InvoiceItemService
 
@@ -174,6 +176,7 @@ class InvoiceDetailAPIView(APIView):
 # =========================
 class InvoicePDFAPIView(APIView):
     permission_classes = [IsAuthenticated, IsBusinessMember]
+    renderer_classes = [PDFRenderer, JSONRenderer]
 
     @extend_schema(
         tags=["Invoices"],

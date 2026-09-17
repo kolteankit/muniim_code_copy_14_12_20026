@@ -161,6 +161,10 @@ class InventoryMultiTenantTests(TestCase):
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
         batch_id = resp.data["id"]
 
+        # Verify initial batch creation immediately syncs with StockBalance
+        balance = StockBalance.objects.get(business=fmcg_biz, location=fmcg_loc, product=milk)
+        self.assertEqual(balance.quantity, 50)
+
         # 2. Stock In with batch
         resp_stock_in = self.client.post(
             "/api/inventory/stock-in/",
@@ -177,6 +181,8 @@ class InventoryMultiTenantTests(TestCase):
 
         batch = Batch.objects.get(id=batch_id)
         self.assertEqual(batch.current_quantity, 70)
+        balance.refresh_from_db()
+        self.assertEqual(balance.quantity, 70)
 
         # 3. Stock Out with batch
         resp_stock_out = self.client.post(
@@ -194,3 +200,118 @@ class InventoryMultiTenantTests(TestCase):
 
         batch.refresh_from_db()
         self.assertEqual(batch.current_quantity, 55)
+        balance.refresh_from_db()
+        self.assertEqual(balance.quantity, 55)
+
+    def test_batch_initial_stock_synchronizes_with_stock_balance_and_sales(self):
+        import datetime
+        from inventory.models import Batch, StockBalance
+        from partners.models import Customer, Supplier
+        from purchases.models import Purchase
+        from sales.models import Invoice
+
+        today = datetime.date.today()
+        pharma_biz = Business.objects.create(name="Care Pharmacy", owner=self.user, industry_type=IndustryType.PHARMACY)
+        BusinessMember.objects.create(business=pharma_biz, user=self.user, role=MemberRole.OWNER)
+        pharma_loc = Location.objects.create(business=pharma_biz, name="Main Dispensary", is_default=True)
+        cat = Category.objects.create(business=pharma_biz, name="Antibiotics")
+        unit = Unit.objects.create(business=pharma_biz, name="Strips", short_name="STP")
+        med = Product.objects.create(
+            business=pharma_biz,
+            name="Amoxicillin 500mg",
+            sku="AMX-500",
+            category=cat,
+            unit=unit,
+            purchase_price=Decimal("45.00"),
+            selling_price=Decimal("75.00"),
+        )
+        supplier = Supplier.objects.create(
+            business=pharma_biz,
+            name="MediSuppliers Ltd",
+            phone="9998887776",
+        )
+        customer = Customer.objects.create(
+            business=pharma_biz,
+            name="Patient Jane",
+            phone="9876543210",
+        )
+
+        # 1. Create batch via pharmacy API with initial_quantity: 100
+        resp_batch = self.client.post(
+            "/api/pharmacy/batches/",
+            {
+                "product": str(med.id),
+                "location": str(pharma_loc.id),
+                "batch_number": "AMX-B2601",
+                "expiry_date": str(today + datetime.timedelta(days=180)),
+                "purchase_price": "45.00",
+                "selling_price": "75.00",
+                "mrp": "85.00",
+                "initial_quantity": 100,
+            },
+            HTTP_X_BUSINESS_ID=str(pharma_biz.id),
+        )
+        self.assertEqual(resp_batch.status_code, status.HTTP_201_CREATED)
+        batch_id = resp_batch.data["id"]
+
+        # Verify batch and StockBalance are immediately synced to 100
+        batch = Batch.objects.get(id=batch_id)
+        self.assertEqual(batch.current_quantity, 100)
+        balance = StockBalance.objects.get(business=pharma_biz, location=pharma_loc, product=med)
+        self.assertEqual(balance.quantity, 100)
+
+        # 2. Purchase 25 more units into this batch
+        purchase = Purchase.objects.create(
+            business=pharma_biz,
+            location=pharma_loc,
+            supplier=supplier,
+            purchase_date=today,
+            status="RECEIVED",
+        )
+        resp_purch_item = self.client.post(
+            "/api/purchase-items/",
+            {
+                "purchase": str(purchase.id),
+                "product": str(med.id),
+                "batch": str(batch.id),
+                "quantity": 25,
+                "unit_price": "45.00",
+            },
+            format="json",
+            HTTP_X_BUSINESS_ID=str(pharma_biz.id),
+        )
+        self.assertEqual(resp_purch_item.status_code, status.HTTP_201_CREATED)
+
+        # Stock is now 100 + 25 = 125
+        batch.refresh_from_db()
+        balance.refresh_from_db()
+        self.assertEqual(batch.current_quantity, 125)
+        self.assertEqual(balance.quantity, 125)
+
+        # 3. Create customer invoice and sell 120 units against this batch
+        invoice = Invoice.objects.create(
+            business=pharma_biz,
+            location=pharma_loc,
+            customer=customer,
+            invoice_date=today,
+            payment_status="PAID",
+        )
+        resp_inv_item = self.client.post(
+            "/api/invoice-items/",
+            {
+                "invoice": str(invoice.id),
+                "product": str(med.id),
+                "batch": str(batch.id),
+                "quantity": 120,
+                "unit_price": "75.00",
+            },
+            format="json",
+            HTTP_X_BUSINESS_ID=str(pharma_biz.id),
+        )
+        self.assertEqual(resp_inv_item.status_code, status.HTTP_201_CREATED)
+
+        # Stock is now 125 - 120 = 5
+        batch.refresh_from_db()
+        balance.refresh_from_db()
+        self.assertEqual(batch.current_quantity, 5)
+        self.assertEqual(balance.quantity, 5)
