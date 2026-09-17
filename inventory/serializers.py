@@ -1,5 +1,7 @@
+from django.db import transaction
 from rest_framework import serializers
-from .models import Batch, StockBalance, StockMovement
+from .models import Batch, StockBalance, StockMovement, StockMovementType
+from .services import record_stock_movement
 from catalog.models import Product
 from tenants.models import Location
 
@@ -8,6 +10,7 @@ class BatchSerializer(serializers.ModelSerializer):
     product_name = serializers.CharField(source="product.name", read_only=True)
     location_name = serializers.CharField(source="location.name", read_only=True)
     is_expired = serializers.BooleanField(read_only=True)
+    current_quantity = serializers.IntegerField(required=False)
 
     class Meta:
         model = Batch
@@ -35,6 +38,41 @@ class BatchSerializer(serializers.ModelSerializer):
         if business_id and str(value.business_id) != str(business_id):
             raise serializers.ValidationError("Location does not belong to your business.")
         return value
+
+    @transaction.atomic
+    def create(self, validated_data):
+        initial_quantity = validated_data.get("initial_quantity", 0)
+        current_quantity = validated_data.get("current_quantity", initial_quantity)
+        validated_data["initial_quantity"] = initial_quantity
+
+        if current_quantity > 0:
+            # Save batch with current_quantity = 0 so record_stock_movement cleanly increments both Batch and StockBalance
+            validated_data["current_quantity"] = 0
+            batch = super().create(validated_data)
+
+            request = self.context.get("request")
+            user = (
+                validated_data.get("created_by")
+                or (request.user if request and hasattr(request, "user") and request.user.is_authenticated else None)
+            )
+
+            record_stock_movement(
+                business_id=batch.business_id,
+                location_id=batch.location_id,
+                product_id=batch.product_id,
+                quantity=current_quantity,
+                movement_type=StockMovementType.ADJUSTMENT_IN,
+                source_type="BATCH_CREATION",
+                source_id=batch.id,
+                user=user,
+                batch_id=batch.id,
+                reason=f"Opening stock for batch {batch.batch_number}",
+            )
+            batch.refresh_from_db()
+            return batch
+        else:
+            validated_data["current_quantity"] = 0
+            return super().create(validated_data)
 
 
 class StockBalanceSerializer(serializers.ModelSerializer):
