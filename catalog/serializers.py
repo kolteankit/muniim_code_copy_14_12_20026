@@ -1,5 +1,19 @@
+from django.db import transaction
 from rest_framework import serializers
-from .models import Category, Unit, Product
+from .models import Category, Unit, Product, ProductTrackingType
+from .services import ProductService
+from tenants.models import Location
+
+
+class InitialStockSerializer(serializers.Serializer):
+    location = serializers.UUIDField(required=True)
+    quantity = serializers.IntegerField(min_value=1, required=True)
+    expiry_date = serializers.DateField(required=False, allow_null=True)
+    batch_number = serializers.CharField(max_length=50, required=False, allow_blank=True)
+    manufacture_date = serializers.DateField(required=False, allow_null=True)
+    purchase_price = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True)
+    selling_price = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True)
+    mrp = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True)
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -63,6 +77,8 @@ class ProductSerializer(serializers.ModelSerializer):
     current_stock = serializers.IntegerField(read_only=True, default=0)
     is_low_stock = serializers.BooleanField(read_only=True)
     stock_status = serializers.CharField(read_only=True)
+    initial_stock = InitialStockSerializer(write_only=True, required=False, allow_null=True)
+    initial_stock_created = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = Product
@@ -79,6 +95,9 @@ class ProductSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+    def get_initial_stock_created(self, obj):
+        return getattr(obj, "_initial_stock_created", None)
 
     def validate_category(self, value):
         request = self.context.get("request")
@@ -107,3 +126,57 @@ class ProductSerializer(serializers.ModelSerializer):
         if qs.exists():
             raise serializers.ValidationError("A product with this SKU already exists in this business.")
         return value
+
+    def validate(self, attrs):
+        initial_stock = attrs.get("initial_stock")
+        if initial_stock:
+            tracking_type = attrs.get(
+                "tracking_type",
+                self.instance.tracking_type if self.instance else ProductTrackingType.STANDARD,
+            )
+
+            if tracking_type == ProductTrackingType.SERIAL:
+                raise serializers.ValidationError(
+                    {"initial_stock": "Initial stock creation is not supported for SERIAL tracked products. Serial-tracked products must be stocked individually."}
+                )
+
+            if tracking_type == ProductTrackingType.STANDARD and initial_stock.get("expiry_date"):
+                raise serializers.ValidationError(
+                    {"initial_stock": {"expiry_date": "Expiry date cannot be specified for STANDARD tracking products."}}
+                )
+
+            if tracking_type == ProductTrackingType.BATCH_EXPIRY and not initial_stock.get("expiry_date"):
+                raise serializers.ValidationError(
+                    {"initial_stock": {"expiry_date": "Expiry date is required for BATCH_EXPIRY tracking products."}}
+                )
+
+            request = self.context.get("request")
+            business_id = getattr(request, "business_id", None) if request else None
+            if business_id:
+                location_id = initial_stock.get("location")
+                if not Location.objects.filter(id=location_id, business_id=business_id, is_active=True).exists():
+                    raise serializers.ValidationError(
+                        {"initial_stock": {"location": "Location does not belong to your business."}}
+                    )
+
+        return attrs
+
+    @transaction.atomic
+    def create(self, validated_data):
+        initial_stock_data = validated_data.pop("initial_stock", None)
+        product = super().create(validated_data)
+
+        if initial_stock_data:
+            request = self.context.get("request")
+            user = (
+                validated_data.get("created_by")
+                or (request.user if request and hasattr(request, "user") and request.user.is_authenticated else None)
+            )
+            snapshot = ProductService.seed_initial_stock(
+                product=product,
+                initial_stock_data=initial_stock_data,
+                user=user,
+            )
+            product._initial_stock_created = snapshot
+
+        return product
