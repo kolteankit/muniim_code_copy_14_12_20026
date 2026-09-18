@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from drf_spectacular.utils import extend_schema_field
 from sales.models import Invoice
 
 
@@ -42,7 +43,8 @@ class StockReportItemSerializer(serializers.Serializer):
     reorder_level = serializers.IntegerField()
     is_low_stock = serializers.SerializerMethodField()
 
-    def get_is_low_stock(self, obj):
+    @extend_schema_field(bool)
+    def get_is_low_stock(self, obj) -> bool:
         total_stock = getattr(obj, "total_stock", 0) or 0
         reorder = getattr(obj, "reorder_level", 0) or 0
         return total_stock <= reorder
