@@ -3,8 +3,9 @@ from rest_framework.test import APIClient
 from rest_framework import status
 
 from accounts.models import User
-from tenants.models import Business, BusinessMember, MemberRole, IndustryType
+from tenants.models import Business, BusinessMember, MemberRole, IndustryType, Location
 from catalog.models import Category, Unit, Product
+from inventory.models import StockBalance
 
 
 class CatalogMultiTenantTests(TestCase):
@@ -154,3 +155,113 @@ class CatalogMultiTenantTests(TestCase):
         )
         self.assertEqual(resp_patch.status_code, status.HTTP_200_OK)
         self.assertEqual(resp_patch.data["attributes"]["season"], "Summer 2026")
+
+    def test_product_current_stock_read_only_and_multi_location(self):
+        cat = Category.objects.create(business=self.biz_a, name="Beverages")
+        unit = Unit.objects.create(business=self.biz_a, name="Bottle", short_name="BTL")
+        loc1 = Location.objects.create(business=self.biz_a, name="Store Front")
+        loc2 = Location.objects.create(business=self.biz_a, name="Warehouse")
+
+        # 1. Create product via API - current_stock is read-only and initially 0
+        create_resp = self.client_a.post(
+            "/api/catalog/products/",
+            {
+                "name": "Orange Juice",
+                "sku": "OJ-001",
+                "category": str(cat.id),
+                "unit": str(unit.id),
+                "purchase_price": "20.00",
+                "selling_price": "35.00",
+                "reorder_level": 10,
+                "current_stock": 999,  # Should be ignored
+                "is_low_stock": False,  # Should be ignored
+            },
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(create_resp.status_code, status.HTTP_201_CREATED)
+        prod_id = create_resp.data["id"]
+        self.assertEqual(create_resp.data["current_stock"], 0)
+        self.assertEqual(create_resp.data["is_low_stock"], True)
+        self.assertEqual(create_resp.data["stock_status"], "OUT_OF_STOCK")
+
+        # 2. Add stock balances across two locations (total = 50, reorder = 10)
+        prod = Product.objects.get(id=prod_id)
+        StockBalance.objects.create(business=self.biz_a, location=loc1, product=prod, quantity=15)
+        StockBalance.objects.create(business=self.biz_a, location=loc2, product=prod, quantity=35)
+
+        # 3. Model property returns total stock and alert status
+        self.assertEqual(prod.current_stock, 50)
+        self.assertEqual(prod.is_low_stock, False)
+        self.assertEqual(prod.stock_status, "IN_STOCK")
+
+        # 4. Detail API returns aggregate current_stock and alerts
+        detail_resp = self.client_a.get(f"/api/catalog/products/{prod_id}/", HTTP_X_BUSINESS_ID=str(self.biz_a.id))
+        self.assertEqual(detail_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(detail_resp.data["current_stock"], 50)
+        self.assertEqual(detail_resp.data["is_low_stock"], False)
+        self.assertEqual(detail_resp.data["stock_status"], "IN_STOCK")
+
+        # 5. List API without location returns aggregate current_stock
+        list_resp = self.client_a.get("/api/catalog/products/", HTTP_X_BUSINESS_ID=str(self.biz_a.id))
+        self.assertEqual(list_resp.status_code, status.HTTP_200_OK)
+        item = next(p for p in list_resp.data["results"] if p["id"] == prod_id)
+        self.assertEqual(item["current_stock"], 50)
+        self.assertEqual(item["is_low_stock"], False)
+
+        # 6. List API filtered by location returns location-specific current_stock
+        loc1_resp = self.client_a.get(
+            f"/api/catalog/products/?location_id={loc1.id}",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(loc1_resp.status_code, status.HTTP_200_OK)
+        loc1_item = next(p for p in loc1_resp.data["results"] if p["id"] == prod_id)
+        self.assertEqual(loc1_item["current_stock"], 15)
+
+        loc2_resp = self.client_a.get(
+            f"/api/catalog/products/?location_id={loc2.id}",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(loc2_resp.status_code, status.HTTP_200_OK)
+        loc2_item = next(p for p in loc2_resp.data["results"] if p["id"] == prod_id)
+        self.assertEqual(loc2_item["current_stock"], 35)
+
+        # 7. Create a second product that has low stock (stock = 3, reorder = 10)
+        low_prod = Product.objects.create(
+            business=self.biz_a,
+            category=cat,
+            unit=unit,
+            name="Apple Juice",
+            sku="AJ-001",
+            purchase_price="25.00",
+            selling_price="40.00",
+            reorder_level=10,
+        )
+        StockBalance.objects.create(business=self.biz_a, location=loc1, product=low_prod, quantity=3)
+        self.assertEqual(low_prod.is_low_stock, True)
+        self.assertEqual(low_prod.stock_status, "LOW_STOCK")
+
+        # 8. Test is_low_stock=true query filter
+        low_filter_resp = self.client_a.get("/api/catalog/products/?is_low_stock=true", HTTP_X_BUSINESS_ID=str(self.biz_a.id))
+        self.assertEqual(low_filter_resp.status_code, status.HTTP_200_OK)
+        low_ids = [p["id"] for p in low_filter_resp.data["results"]]
+        self.assertIn(str(low_prod.id), low_ids)
+        self.assertNotIn(str(prod.id), low_ids)
+
+        # 9. Test is_low_stock=false query filter
+        ok_filter_resp = self.client_a.get("/api/catalog/products/?is_low_stock=false", HTTP_X_BUSINESS_ID=str(self.biz_a.id))
+        self.assertEqual(ok_filter_resp.status_code, status.HTTP_200_OK)
+        ok_ids = [p["id"] for p in ok_filter_resp.data["results"]]
+        self.assertIn(str(prod.id), ok_ids)
+        self.assertNotIn(str(low_prod.id), ok_ids)
+
+        # 10. Updating product cannot overwrite current_stock or alert flags
+        patch_resp = self.client_a.patch(
+            f"/api/catalog/products/{prod_id}/",
+            {"current_stock": 1000, "is_low_stock": True, "name": "Orange Juice Premium"},
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(patch_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(patch_resp.data["name"], "Orange Juice Premium")
+        self.assertEqual(patch_resp.data["current_stock"], 50)
+        self.assertEqual(patch_resp.data["is_low_stock"], False)

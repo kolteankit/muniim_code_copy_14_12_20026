@@ -93,5 +93,30 @@ class Product(TenantModel):
             self.sku = generate_sequential_code(Product, "sku", "PRD")
         super().save(*args, **kwargs)
 
+    @property
+    def current_stock(self):
+        if hasattr(self, "_current_stock"):
+            return self._current_stock
+        total = self.stock_balances.filter(is_active=True).aggregate(
+            total=models.Sum("quantity")
+        )["total"]
+        return total or 0
+
+    @current_stock.setter
+    def current_stock(self, value):
+        self._current_stock = value
+
+    @property
+    def is_low_stock(self) -> bool:
+        return self.current_stock <= self.reorder_level
+
+    @property
+    def stock_status(self) -> str:
+        if self.current_stock <= 0:
+            return "OUT_OF_STOCK"
+        elif self.current_stock <= self.reorder_level:
+            return "LOW_STOCK"
+        return "IN_STOCK"
+
     def __str__(self):
-        return f"{self.name} ({self.sku})"
+        return f"{self.name} ({self.sku})"
