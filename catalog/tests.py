@@ -467,4 +467,4 @@ class CatalogMultiTenantTests(TestCase):
         self.assertIsNone(resp.data["initial_stock_created"])
         self.assertFalse(StockBalance.objects.filter(product_id=prod_id).exists())
         self.assertFalse(StockMovement.objects.filter(product_id=prod_id).exists())
-        self.assertFalse(Batch.objects.filter(product_id=prod_id).exists())
+        self.assertFalse(Batch.objects.filter(product_id=prod_id).exists())
