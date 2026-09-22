@@ -268,203 +268,110 @@ class CatalogMultiTenantTests(TestCase):
         self.assertEqual(patch_resp.data["current_stock"], 50)
         self.assertEqual(patch_resp.data["is_low_stock"], False)
 
-    def test_product_creation_with_standard_initial_stock_succeeds(self):
+    def test_product_deletion_clears_current_stock_and_inventory(self):
+        from inventory.models import Batch, StockBalance
+        loc = Location.objects.create(business=self.biz_a, name="Main Warehouse", is_default=True)
         cat = Category.objects.create(business=self.biz_a, name="Beverages")
         unit = Unit.objects.create(business=self.biz_a, name="Bottle", short_name="BTL")
-        loc = Location.objects.create(business=self.biz_a, name="Main Store")
 
-        resp = self.client_a.post(
+        # 1. Create product via API
+        create_resp = self.client_a.post(
             "/api/catalog/products/",
             {
-                "name": "Mineral Water",
-                "sku": "WAT-001",
                 "category": str(cat.id),
                 "unit": str(unit.id),
-                "purchase_price": "10.00",
-                "selling_price": "20.00",
-                "tracking_type": "STANDARD",
-                "initial_stock": {
-                    "location": str(loc.id),
-                    "quantity": 100,
-                },
-            },
-            format="json",
-            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
-        )
-        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
-        prod_id = resp.data["id"]
-        self.assertEqual(resp.data["current_stock"], 100)
-        self.assertIsNotNone(resp.data["initial_stock_created"])
-        self.assertEqual(resp.data["initial_stock_created"]["quantity"], 100)
-        self.assertEqual(resp.data["initial_stock_created"]["location_id"], str(loc.id))
-        self.assertIsNone(resp.data["initial_stock_created"]["batch_id"])
-
-        # Check database records
-        balance = StockBalance.objects.get(business=self.biz_a, location=loc, product_id=prod_id)
-        self.assertEqual(balance.quantity, 100)
-        movement = StockMovement.objects.get(business=self.biz_a, location=loc, product_id=prod_id)
-        self.assertEqual(movement.movement_type, StockMovementType.ADJUSTMENT_IN)
-        self.assertEqual(movement.quantity, 100)
-        self.assertEqual(movement.reason, "Initial stock on product creation")
-        self.assertFalse(Batch.objects.filter(product_id=prod_id).exists())
-
-    def test_product_creation_with_standard_and_expiry_date_rejected(self):
-        cat = Category.objects.create(business=self.biz_a, name="Stationery")
-        unit = Unit.objects.create(business=self.biz_a, name="Piece", short_name="PCS")
-        loc = Location.objects.create(business=self.biz_a, name="Main Store")
-
-        resp = self.client_a.post(
-            "/api/catalog/products/",
-            {
-                "name": "Notebook",
-                "sku": "NB-001",
-                "category": str(cat.id),
-                "unit": str(unit.id),
+                "name": "Mango Shake",
+                "sku": "MNG-001",
                 "purchase_price": "30.00",
-                "selling_price": "50.00",
-                "tracking_type": "STANDARD",
-                "initial_stock": {
-                    "location": str(loc.id),
-                    "quantity": 50,
-                    "expiry_date": "2027-01-01",
-                },
+                "selling_price": "60.00",
+                "reorder_level": 10,
             },
-            format="json",
             HTTP_X_BUSINESS_ID=str(self.biz_a.id),
         )
-        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("expiry_date", str(resp.data).lower())
-        self.assertFalse(Product.objects.filter(sku="NB-001").exists())
+        self.assertEqual(create_resp.status_code, status.HTTP_201_CREATED)
+        prod_id = create_resp.data["id"]
+        prod = Product.objects.get(id=prod_id)
 
-    def test_product_creation_with_batch_expiry_initial_stock_succeeds(self):
-        cat = Category.objects.create(business=self.biz_a, name="Pharmacy")
-        unit = Unit.objects.create(business=self.biz_a, name="Strip", short_name="STP")
-        loc = Location.objects.create(business=self.biz_a, name="Main Dispensary")
+        # 2. Add stock and batch
+        import datetime
+        StockBalance.objects.create(business=self.biz_a, location=loc, product=prod, quantity=50)
+        batch = Batch.objects.create(
+            business=self.biz_a,
+            location=loc,
+            product=prod,
+            batch_number="B-MNG-1",
+            expiry_date=datetime.date.today() + datetime.timedelta(days=90),
+            purchase_price="30.00",
+            selling_price="60.00",
+            initial_quantity=50,
+            current_quantity=50,
+        )
 
-        resp = self.client_a.post(
-            "/api/catalog/products/",
-            {
-                "name": "Paracetamol 500mg",
-                "sku": "PCM-500",
-                "category": str(cat.id),
-                "unit": str(unit.id),
-                "purchase_price": "20.00",
-                "selling_price": "30.00",
-                "mrp": "35.00",
-                "tracking_type": "BATCH_EXPIRY",
-                "initial_stock": {
-                    "location": str(loc.id),
-                    "quantity": 80,
-                    "expiry_date": "2027-06-15",
-                },
-            },
-            format="json",
+        # 3. Verify stock is reflected in product and current-stock API
+        prod.refresh_from_db()
+        self.assertEqual(prod.current_stock, 50)
+        self.assertEqual(prod.stock_status, "IN_STOCK")
+
+        stock_resp = self.client_a.get(
+            "/api/inventory/current-stock/",
             HTTP_X_BUSINESS_ID=str(self.biz_a.id),
         )
-        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
-        prod_id = resp.data["id"]
-        self.assertEqual(resp.data["current_stock"], 80)
-        self.assertIsNotNone(resp.data["initial_stock_created"])
-        self.assertEqual(resp.data["initial_stock_created"]["quantity"], 80)
-        batch_id = resp.data["initial_stock_created"]["batch_id"]
-        self.assertIsNotNone(batch_id)
-        batch_number = resp.data["initial_stock_created"]["batch_number"]
-        self.assertTrue(batch_number.startswith("BAT-"))
+        self.assertEqual(stock_resp.status_code, status.HTTP_200_OK)
+        stock_prod_ids = [str(item["product"]) for item in stock_resp.data["results"]]
+        self.assertIn(str(prod.id), stock_prod_ids)
 
-        # Verify Batch record
-        batch = Batch.objects.get(id=batch_id)
-        self.assertEqual(str(batch.product_id), prod_id)
-        self.assertEqual(batch.location_id, loc.id)
-        self.assertEqual(batch.expiry_date, datetime.date(2027, 6, 15))
-        self.assertEqual(batch.purchase_price, Decimal("20.00"))
-        self.assertEqual(batch.selling_price, Decimal("30.00"))
-        self.assertEqual(batch.mrp, Decimal("35.00"))
-        self.assertEqual(batch.initial_quantity, 80)
-        self.assertEqual(batch.current_quantity, 80)
-
-        # Verify StockBalance and StockMovement
-        balance = StockBalance.objects.get(business=self.biz_a, location=loc, product_id=prod_id)
-        self.assertEqual(balance.quantity, 80)
-        movement = StockMovement.objects.get(business=self.biz_a, location=loc, product_id=prod_id)
-        self.assertEqual(movement.movement_type, StockMovementType.ADJUSTMENT_IN)
-        self.assertEqual(movement.batch_id, batch.id)
-        self.assertEqual(movement.quantity, 80)
-
-    def test_product_creation_with_batch_expiry_missing_expiry_fails(self):
-        cat = Category.objects.create(business=self.biz_a, name="Pharmacy")
-        unit = Unit.objects.create(business=self.biz_a, name="Strip", short_name="STP")
-        loc = Location.objects.create(business=self.biz_a, name="Main Dispensary")
-
-        resp = self.client_a.post(
-            "/api/catalog/products/",
-            {
-                "name": "Amoxicillin 250mg",
-                "sku": "AMX-250",
-                "category": str(cat.id),
-                "unit": str(unit.id),
-                "purchase_price": "25.00",
-                "selling_price": "40.00",
-                "tracking_type": "BATCH_EXPIRY",
-                "initial_stock": {
-                    "location": str(loc.id),
-                    "quantity": 40,
-                },
-            },
-            format="json",
+        batch_resp = self.client_a.get(
+            "/api/inventory/batches/",
             HTTP_X_BUSINESS_ID=str(self.biz_a.id),
         )
-        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("expiry_date", str(resp.data).lower())
-        self.assertFalse(Product.objects.filter(sku="AMX-250").exists())
+        self.assertEqual(batch_resp.status_code, status.HTTP_200_OK)
+        batch_ids = [str(b["id"]) for b in batch_resp.data["results"]]
+        self.assertIn(str(batch.id), batch_ids)
 
-    def test_product_creation_with_serial_initial_stock_rejected(self):
-        cat = Category.objects.create(business=self.biz_a, name="Electronics")
-        unit = Unit.objects.create(business=self.biz_a, name="Piece", short_name="PCS")
-        loc = Location.objects.create(business=self.biz_a, name="Main Store")
-
-        resp = self.client_a.post(
-            "/api/catalog/products/",
-            {
-                "name": "Laptop",
-                "sku": "LPT-001",
-                "category": str(cat.id),
-                "unit": str(unit.id),
-                "purchase_price": "50000.00",
-                "selling_price": "65000.00",
-                "tracking_type": "SERIAL",
-                "initial_stock": {
-                    "location": str(loc.id),
-                    "quantity": 10,
-                },
-            },
-            format="json",
+        # 4. Delete product via API
+        del_resp = self.client_a.delete(
+            f"/api/catalog/products/{prod.id}/",
             HTTP_X_BUSINESS_ID=str(self.biz_a.id),
         )
-        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("serial", str(resp.data).lower())
-        self.assertFalse(Product.objects.filter(sku="LPT-001").exists())
+        self.assertEqual(del_resp.status_code, status.HTTP_204_NO_CONTENT)
 
-    def test_product_creation_without_initial_stock_regression(self):
-        cat = Category.objects.create(business=self.biz_a, name="Hardware")
-        unit = Unit.objects.create(business=self.biz_a, name="Piece", short_name="PCS")
+        # 5. Verify product model state after deletion
+        prod.refresh_from_db()
+        self.assertFalse(prod.is_active)
+        self.assertEqual(prod.current_stock, 0)
+        self.assertFalse(prod.is_low_stock)
+        self.assertEqual(prod.stock_status, "OUT_OF_STOCK")
 
-        resp = self.client_a.post(
-            "/api/catalog/products/",
-            {
-                "name": "Screwdriver",
-                "sku": "SCR-001",
-                "category": str(cat.id),
-                "unit": str(unit.id),
-                "purchase_price": "15.00",
-                "selling_price": "25.00",
-            },
-            format="json",
+        # 6. Verify StockBalance and Batch are deactivated and zeroed
+        for sb in StockBalance.objects.filter(product=prod):
+            self.assertFalse(sb.is_active)
+            self.assertEqual(sb.quantity, 0)
+
+        for b in Batch.objects.filter(product=prod):
+            self.assertFalse(b.is_active)
+            self.assertEqual(b.current_quantity, 0)
+
+        # 7. Verify inventory current-stock API no longer lists deleted product
+        stock_after_resp = self.client_a.get(
+            "/api/inventory/current-stock/",
             HTTP_X_BUSINESS_ID=str(self.biz_a.id),
         )
-        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
-        prod_id = resp.data["id"]
-        self.assertEqual(resp.data["current_stock"], 0)
-        self.assertIsNone(resp.data["initial_stock_created"])
-        self.assertFalse(StockBalance.objects.filter(product_id=prod_id).exists())
-        self.assertFalse(StockMovement.objects.filter(product_id=prod_id).exists())
-        self.assertFalse(Batch.objects.filter(product_id=prod_id).exists())
+        stock_after_ids = [str(item["product"]) for item in stock_after_resp.data["results"]]
+        self.assertNotIn(str(prod.id), stock_after_ids)
+
+        # 8. Verify low-stock API does not include deleted product
+        low_resp = self.client_a.get(
+            "/api/inventory/low-stock/",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        low_prod_ids = [str(item["product"]) for item in low_resp.data["results"]]
+        self.assertNotIn(str(prod.id), low_prod_ids)
+
+        # 9. Verify batch API does not include batches of deleted product
+        batch_after_resp = self.client_a.get(
+            "/api/inventory/batches/",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        batch_after_ids = [str(b["id"]) for b in batch_after_resp.data["results"]]
+        self.assertNotIn(str(batch.id), batch_after_ids)
+

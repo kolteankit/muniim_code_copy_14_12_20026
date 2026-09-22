@@ -56,6 +56,7 @@ class MedicineProfileViewSet(BasePharmacyViewSet):
         return MedicineProfile.objects.filter(
             business_id=business_id,
             is_active=True,
+            product__is_active=True,
         ).select_related("product")
 
 
@@ -82,6 +83,8 @@ class ProductBatchViewSet(BasePharmacyViewSet):
         qs = ProductBatch.objects.filter(
             business_id=business_id,
             is_active=True,
+            product__is_active=True,
+            location__is_active=True,
         ).select_related("product", "location")
 
         product_id = self.request.query_params.get("product_id")

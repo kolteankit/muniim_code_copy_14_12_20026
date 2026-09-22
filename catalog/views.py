@@ -146,4 +146,8 @@ class ProductViewSet(BaseTenantViewSet):
                 qs = qs.filter(current_stock__gt=F("reorder_level"))
 
         return qs
+
+    def perform_destroy(self, instance):
+        instance.soft_delete(user=self.request.user)
+
 

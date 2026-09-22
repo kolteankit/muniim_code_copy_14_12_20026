@@ -1,4 +1,4 @@
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Q
 from core.models import TenantModel
 from core.utils import generate_sequential_code
@@ -92,9 +92,25 @@ class Product(TenantModel):
         if not self.sku:
             self.sku = generate_sequential_code(Product, "sku", "PRD")
         super().save(*args, **kwargs)
+        if not self.is_active:
+            self.stock_balances.filter(is_active=True).update(is_active=False, quantity=0)
+            self.batches.filter(is_active=True).update(is_active=False, current_quantity=0)
+
+    def soft_delete(self, user=None):
+        with transaction.atomic():
+            self.is_active = False
+            update_fields = ["is_active"]
+            if user:
+                self.updated_by = user
+                update_fields.append("updated_by")
+            self.save(update_fields=update_fields)
+            self.stock_balances.filter(is_active=True).update(is_active=False, quantity=0)
+            self.batches.filter(is_active=True).update(is_active=False, current_quantity=0)
 
     @property
     def current_stock(self):
+        if not self.is_active:
+            return 0
         if hasattr(self, "_current_stock"):
             return self._current_stock
         total = self.stock_balances.filter(is_active=True).aggregate(
@@ -108,11 +124,13 @@ class Product(TenantModel):
 
     @property
     def is_low_stock(self) -> bool:
+        if not self.is_active:
+            return False
         return self.current_stock <= self.reorder_level
 
     @property
     def stock_status(self) -> str:
-        if self.current_stock <= 0:
+        if not self.is_active or self.current_stock <= 0:
             return "OUT_OF_STOCK"
         elif self.current_stock <= self.reorder_level:
             return "LOW_STOCK"
