@@ -7,7 +7,7 @@ class InvoiceRepository:
         queryset = Invoice.objects.filter(
             business_id=business_id,
             is_active=True,
-        ).select_related("customer", "location").order_by("-invoice_date", "-created_at")
+        ).select_related("customer", "location").prefetch_related("items__product", "items__batch").order_by("-invoice_date", "-created_at")
 
         if location_id:
             queryset = queryset.filter(location_id=location_id)
@@ -22,7 +22,7 @@ class InvoiceRepository:
             pk=pk,
             business_id=business_id,
             is_active=True,
-        ).select_related("customer", "location").first()
+        ).select_related("customer", "location").prefetch_related("items__product", "items__batch").first()
 
     @staticmethod
     def create(data, business_id, user=None):

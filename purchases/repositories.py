@@ -7,7 +7,7 @@ class PurchaseRepository:
         purchases = Purchase.objects.filter(
             business_id=business_id,
             is_active=True,
-        ).select_related("supplier", "location").order_by("-purchase_date", "-created_at")
+        ).select_related("supplier", "location").prefetch_related("items__product", "items__batch").order_by("-purchase_date", "-created_at")
 
         if location_id:
             purchases = purchases.filter(location_id=location_id)
@@ -22,7 +22,7 @@ class PurchaseRepository:
             pk=pk,
             business_id=business_id,
             is_active=True,
-        ).select_related("supplier", "location").first()
+        ).select_related("supplier", "location").prefetch_related("items__product", "items__batch").first()
 
     @staticmethod
     def create(data, business_id, user=None):

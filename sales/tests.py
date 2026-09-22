@@ -190,3 +190,99 @@ class SalesMultiTenantTests(TestCase):
         )
         self.assertEqual(res_pdf.status_code, status.HTTP_200_OK)
         self.assertEqual(res_pdf["Content-Type"], "application/pdf")
+
+    def test_invoice_retrieve_and_list_includes_items_preview(self):
+        # 1. Create invoice
+        res_inv = self.client.post(
+            "/api/invoices/",
+            {
+                "location": str(self.location.id),
+                "customer": str(self.customer.id),
+                "invoice_date": "2026-09-18",
+            },
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_inv.status_code, status.HTTP_201_CREATED)
+        inv_id = res_inv.data["id"]
+
+        # 2. Add two invoice items
+        res_item1 = self.client.post(
+            "/api/invoice-items/",
+            {
+                "invoice": inv_id,
+                "product": str(self.product.id),
+                "quantity": 5,
+                "unit_price": "700.00",
+            },
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_item1.status_code, status.HTTP_201_CREATED)
+        item1_id = res_item1.data["id"]
+
+        prod2 = Product.objects.create(
+            business=self.biz,
+            name="Mouse",
+            sku="MOU-001",
+            category=self.category,
+            unit=self.unit,
+            purchase_price=Decimal("20.00"),
+            selling_price=Decimal("35.00"),
+        )
+        record_stock_movement(
+            business_id=self.biz.id,
+            location_id=self.location.id,
+            product_id=prod2.id,
+            quantity=50,
+            movement_type=StockMovementType.PURCHASE_IN,
+            user=self.user,
+        )
+
+        res_item2 = self.client.post(
+            "/api/invoice-items/",
+            {
+                "invoice": inv_id,
+                "product": str(prod2.id),
+                "quantity": 2,
+                "unit_price": "35.00",
+            },
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_item2.status_code, status.HTTP_201_CREATED)
+
+        # 3. Retrieve invoice detail and verify items with product details are present for preview
+        detail_resp = self.client.get(
+            f"/api/invoices/{inv_id}/",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(detail_resp.status_code, status.HTTP_200_OK)
+        self.assertIn("items", detail_resp.data)
+        self.assertEqual(len(detail_resp.data["items"]), 2)
+
+        product_names = [item["product_name"] for item in detail_resp.data["items"]]
+        self.assertIn("Laptop", product_names)
+        self.assertIn("Mouse", product_names)
+
+        # 4. List invoices and verify items are included in list
+        list_resp = self.client.get(
+            "/api/invoices/",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(list_resp.status_code, status.HTTP_200_OK)
+        matching_invoice = next(inv for inv in list_resp.data["results"] if inv["id"] == inv_id)
+        self.assertIn("items", matching_invoice)
+        self.assertEqual(len(matching_invoice["items"]), 2)
+
+        # 5. Soft-delete item1 and verify items list only returns active items
+        del_item_resp = self.client.delete(
+            f"/api/invoice-items/{item1_id}/",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(del_item_resp.status_code, status.HTTP_204_NO_CONTENT)
+
+        detail_after_resp = self.client.get(
+            f"/api/invoices/{inv_id}/",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(len(detail_after_resp.data["items"]), 1)
+        self.assertEqual(detail_after_resp.data["items"][0]["product_name"], "Mouse")
+
