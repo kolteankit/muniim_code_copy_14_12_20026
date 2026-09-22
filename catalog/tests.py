@@ -264,4 +264,112 @@ class CatalogMultiTenantTests(TestCase):
         self.assertEqual(patch_resp.status_code, status.HTTP_200_OK)
         self.assertEqual(patch_resp.data["name"], "Orange Juice Premium")
         self.assertEqual(patch_resp.data["current_stock"], 50)
-        self.assertEqual(patch_resp.data["is_low_stock"], False)
+        self.assertEqual(patch_resp.data["is_low_stock"], False)
+
+    def test_product_deletion_clears_current_stock_and_inventory(self):
+        from inventory.models import Batch, StockBalance
+        loc = Location.objects.create(business=self.biz_a, name="Main Warehouse", is_default=True)
+        cat = Category.objects.create(business=self.biz_a, name="Beverages")
+        unit = Unit.objects.create(business=self.biz_a, name="Bottle", short_name="BTL")
+
+        # 1. Create product via API
+        create_resp = self.client_a.post(
+            "/api/catalog/products/",
+            {
+                "category": str(cat.id),
+                "unit": str(unit.id),
+                "name": "Mango Shake",
+                "sku": "MNG-001",
+                "purchase_price": "30.00",
+                "selling_price": "60.00",
+                "reorder_level": 10,
+            },
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(create_resp.status_code, status.HTTP_201_CREATED)
+        prod_id = create_resp.data["id"]
+        prod = Product.objects.get(id=prod_id)
+
+        # 2. Add stock and batch
+        import datetime
+        StockBalance.objects.create(business=self.biz_a, location=loc, product=prod, quantity=50)
+        batch = Batch.objects.create(
+            business=self.biz_a,
+            location=loc,
+            product=prod,
+            batch_number="B-MNG-1",
+            expiry_date=datetime.date.today() + datetime.timedelta(days=90),
+            purchase_price="30.00",
+            selling_price="60.00",
+            initial_quantity=50,
+            current_quantity=50,
+        )
+
+        # 3. Verify stock is reflected in product and current-stock API
+        prod.refresh_from_db()
+        self.assertEqual(prod.current_stock, 50)
+        self.assertEqual(prod.stock_status, "IN_STOCK")
+
+        stock_resp = self.client_a.get(
+            "/api/inventory/current-stock/",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(stock_resp.status_code, status.HTTP_200_OK)
+        stock_prod_ids = [str(item["product"]) for item in stock_resp.data["results"]]
+        self.assertIn(str(prod.id), stock_prod_ids)
+
+        batch_resp = self.client_a.get(
+            "/api/inventory/batches/",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(batch_resp.status_code, status.HTTP_200_OK)
+        batch_ids = [str(b["id"]) for b in batch_resp.data["results"]]
+        self.assertIn(str(batch.id), batch_ids)
+
+        # 4. Delete product via API
+        del_resp = self.client_a.delete(
+            f"/api/catalog/products/{prod.id}/",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(del_resp.status_code, status.HTTP_204_NO_CONTENT)
+
+        # 5. Verify product model state after deletion
+        prod.refresh_from_db()
+        self.assertFalse(prod.is_active)
+        self.assertEqual(prod.current_stock, 0)
+        self.assertFalse(prod.is_low_stock)
+        self.assertEqual(prod.stock_status, "OUT_OF_STOCK")
+
+        # 6. Verify StockBalance and Batch are deactivated and zeroed
+        for sb in StockBalance.objects.filter(product=prod):
+            self.assertFalse(sb.is_active)
+            self.assertEqual(sb.quantity, 0)
+
+        for b in Batch.objects.filter(product=prod):
+            self.assertFalse(b.is_active)
+            self.assertEqual(b.current_quantity, 0)
+
+        # 7. Verify inventory current-stock API no longer lists deleted product
+        stock_after_resp = self.client_a.get(
+            "/api/inventory/current-stock/",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        stock_after_ids = [str(item["product"]) for item in stock_after_resp.data["results"]]
+        self.assertNotIn(str(prod.id), stock_after_ids)
+
+        # 8. Verify low-stock API does not include deleted product
+        low_resp = self.client_a.get(
+            "/api/inventory/low-stock/",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        low_prod_ids = [str(item["product"]) for item in low_resp.data["results"]]
+        self.assertNotIn(str(prod.id), low_prod_ids)
+
+        # 9. Verify batch API does not include batches of deleted product
+        batch_after_resp = self.client_a.get(
+            "/api/inventory/batches/",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        batch_after_ids = [str(b["id"]) for b in batch_after_resp.data["results"]]
+        self.assertNotIn(str(batch.id), batch_after_ids)
+

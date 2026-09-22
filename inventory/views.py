@@ -107,6 +107,8 @@ class CurrentStockView(generics.ListAPIView):
         qs = StockBalance.objects.filter(
             business_id=business_id,
             is_active=True,
+            product__is_active=True,
+            location__is_active=True,
         ).select_related("product", "location")
 
         location_id = self.request.query_params.get("location_id")
@@ -216,6 +218,8 @@ class LowStockView(generics.ListAPIView):
         return StockBalance.objects.filter(
             business_id=business_id,
             is_active=True,
+            product__is_active=True,
+            location__is_active=True,
             quantity__lte=models.F("product__reorder_level"),
         ).select_related("product", "location")
 
@@ -245,6 +249,8 @@ class BatchViewSet(viewsets.ModelViewSet):
         qs = Batch.objects.filter(
             business_id=business_id,
             is_active=True,
+            product__is_active=True,
+            location__is_active=True,
         ).select_related("product", "location")
 
         product_id = self.request.query_params.get("product_id")
