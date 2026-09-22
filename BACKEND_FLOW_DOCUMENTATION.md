@@ -43,11 +43,14 @@ flowchart TD
 
 ### Login
 
-`POST /api/auth/login/` is public. `LoginView` lowercases the submitted email, checks five failed `LoginAttempt` rows within 15 minutes, and returns 429 when locked. Otherwise SimpleJWT validates credentials. Successful and failed attempts are logged with email, optional user, IP, and outcome. Success returns SimpleJWT `access` and `refresh` plus serialized `user`.
+`POST /api/auth/login/` is public. `LoginView` lowercases the submitted email, checks five failed `LoginAttempt` rows within 15 minutes, and returns 429 when locked. Otherwise SimpleJWT validates credentials. Successful and failed attempts are logged with email, optional user, IP, and outcome. Success sets HttpOnly `access_token` and `refresh_token` cookies and returns `{success: true, message: "Login successful", data: { user: {...} }}` with no tokens exposed in the JSON response body.
 
-### Authenticated request and logout
+### Authenticated Request, Refresh, and Logout
 
-The access token is sent as `Authorization: Bearer <access_token>`. JWT authentication retrieves the custom user. `POST /api/auth/logout/` requires authentication, accepts `refresh`, and blacklists it. Missing or invalid refresh tokens return explicit 400 responses. Refresh tokens rotate and are blacklisted after rotation according to `SIMPLE_JWT`.
+- **Access Token**: Sent automatically by the browser as an HttpOnly cookie (`access_token`, path `/`). `CookieJWTAuthentication` extracts and validates the token.
+- **Refresh**: `POST /api/auth/refresh/` reads `refresh_token` from the HttpOnly cookie (path `/api/auth/`). It validates and rotates the refresh token using SimpleJWT, blacklists the old token, and sets new HttpOnly cookies for both access and refresh tokens.
+- **Logout**: `POST /api/auth/logout/` reads `refresh_token` from the cookie, blacklists it, and clears both `access_token` and `refresh_token` cookies.
+- **CSRF Token**: Non-HttpOnly `csrftoken` cookie is provided (`GET /api/auth/csrf/` or initial GET response) and sent in the `X-CSRFToken` header for state-changing requests.
 
 ## 4. Authorization Flow
 

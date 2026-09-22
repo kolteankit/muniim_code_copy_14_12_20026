@@ -16,10 +16,7 @@ class RegisterSerializer(serializers.ModelSerializer):
             password=validated_data['password'],
             role='staff'
         )
-
         return user
-          
-#         return User.objects.create_user(**validated_data)
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -28,5 +25,30 @@ class UserSerializer(serializers.ModelSerializer):
         fields = ['id', 'name', 'email', 'role', 'is_active', 'created_at']
 
 
-class LogoutSerializer(serializers.Serializer):
-    refresh = serializers.CharField(help_text="Refresh token to blacklist")
+class LoginRequestSerializer(serializers.Serializer):
+    email = serializers.EmailField(help_text="User email address")
+    password = serializers.CharField(write_only=True, help_text="User password")
+
+
+class LoginUserDataSerializer(serializers.Serializer):
+    user = UserSerializer()
+
+
+class LoginResponseSerializer(serializers.Serializer):
+    success = serializers.BooleanField(default=True)
+    message = serializers.CharField(default="Login successful")
+    data = LoginUserDataSerializer()
+
+
+class RefreshResponseSerializer(serializers.Serializer):
+    success = serializers.BooleanField(default=True)
+    message = serializers.CharField(default="Token refreshed successfully")
+
+
+class LogoutResponseSerializer(serializers.Serializer):
+    success = serializers.BooleanField(default=True)
+    message = serializers.CharField(default="Logout successful.")
+
+
+class EmptySerializer(serializers.Serializer):
+    pass

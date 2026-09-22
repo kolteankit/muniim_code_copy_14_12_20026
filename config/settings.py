@@ -50,14 +50,20 @@ SECURE_SSL_REDIRECT = config(
 
 SESSION_COOKIE_SECURE = config(
     "SESSION_COOKIE_SECURE",
-    default=False,
+    default=not DEBUG,
     cast=bool
 )
 
 CSRF_COOKIE_SECURE = config(
     "CSRF_COOKIE_SECURE",
-    default=False,
+    default=not DEBUG,
     cast=bool
+)
+
+CSRF_COOKIE_HTTPONLY = False
+CSRF_COOKIE_SAMESITE = config(
+    "CSRF_COOKIE_SAMESITE",
+    default="Lax"
 )
 
 SECURE_HSTS_SECONDS = config(
@@ -203,7 +209,7 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        'accounts.authentication.CookieJWTAuthentication',
     ),
     'DEFAULT_PERMISSION_CLASSES': (
         'rest_framework.permissions.IsAuthenticated',
@@ -216,8 +222,6 @@ REST_FRAMEWORK = {
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
     'DEFAULT_PAGINATION_CLASS': 'core.pagination.StandardResultsPagination',
     'PAGE_SIZE': 10,
-
-    
 }
 
 SIMPLE_JWT = {
@@ -227,11 +231,26 @@ SIMPLE_JWT = {
     'BLACKLIST_AFTER_ROTATION': True,
 }
 
+# HttpOnly Cookie Configuration for JWT
+AUTH_COOKIE_ACCESS = config("AUTH_COOKIE_ACCESS", default="access_token")
+AUTH_COOKIE_REFRESH = config("AUTH_COOKIE_REFRESH", default="refresh_token")
+AUTH_COOKIE_ACCESS_PATH = config("AUTH_COOKIE_ACCESS_PATH", default="/")
+AUTH_COOKIE_REFRESH_PATH = config("AUTH_COOKIE_REFRESH_PATH", default="/api/auth/")
+AUTH_COOKIE_SECURE = config("AUTH_COOKIE_SECURE", default=not DEBUG, cast=bool)
+AUTH_COOKIE_HTTPONLY = config("AUTH_COOKIE_HTTPONLY", default=True, cast=bool)
+AUTH_COOKIE_SAMESITE = config("AUTH_COOKIE_SAMESITE", default="Lax")
+
 SPECTACULAR_SETTINGS = {
     'TITLE': 'Mini ERP API',
     'VERSION': '1.0.0',
     'APPEND_COMPONENTS': {
         'securitySchemes': {
+            'cookieAuth': {
+                'type': 'apiKey',
+                'in': 'cookie',
+                'name': 'access_token',
+                'description': 'HttpOnly JWT access token stored in browser cookie',
+            },
             'BusinessIdAuth': {
                 'type': 'apiKey',
                 'in': 'header',
@@ -241,7 +260,7 @@ SPECTACULAR_SETTINGS = {
         }
     },
     'SECURITY': [
-        {'jwtAuth': []},
+        {'cookieAuth': []},
         {'BusinessIdAuth': []},
     ],
 }

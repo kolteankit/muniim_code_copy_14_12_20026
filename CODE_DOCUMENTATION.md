@@ -82,7 +82,7 @@ HTTP request
 
 ### Accounts
 
-`accounts.User` uses email as `USERNAME_FIELD`, supports `admin` and `staff`, and hashes passwords through `UserManager.create_user`. Registration forces `role='staff'`. `LoginView` extends SimpleJWT and adds a scoped throttle, a five-failure/15-minute email-based lockout, and `LoginAttempt` rows. `LogoutView` blacklists the supplied refresh token. Routes are under `/api/auth/`.
+`accounts.User` uses email as `USERNAME_FIELD`, supports `admin` and `staff`, and hashes passwords through `UserManager.create_user`. Registration forces `role='staff'`. `LoginView` extends SimpleJWT and adds a scoped throttle, a five-failure/15-minute email-based lockout, and `LoginAttempt` rows; sets HttpOnly `access_token` and `refresh_token` cookies. `CookieJWTAuthentication` authenticates incoming requests via the `access_token` cookie. `TokenRefreshCookieView` rotates tokens via the `refresh_token` cookie. `LogoutView` blacklists the refresh token and clears both cookies. Routes are under `/api/auth/`.
 
 ### Tenants
 

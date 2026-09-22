@@ -1,13 +1,15 @@
 # Mini ERP API Reference
 
-**Verified on:** 2026-09-12  
+**Verified on:** 2026-09-22  
 **Framework:** Django 6.0.7 / DRF 3.17.1  
 **API prefix:** `/api/`  
-**Authentication:** JWT via `Authorization: Bearer <access_token>`
+**Authentication:** HttpOnly Cookies (`access_token`, `refresh_token`) via `CookieJWTAuthentication` (credentials: "include")
 
 ## Request Context
 
 Business-scoped routes require `X-Business-Id: <business_uuid>`. The middleware rejects malformed UUIDs with 400. `IsBusinessMember` then requires an active membership. Business creation and `GET /api/tenants/businesses/` do not require the header. Owner mutations require an active `OWNER` membership. Pharmacy routes additionally require `Business.industry_type=PHARMACY`.
+
+For state-changing HTTP requests (`POST`, `PUT`, `PATCH`, `DELETE`), frontend clients send the CSRF token in the `X-CSRFToken` header (or obtain the initial cookie via `GET /api/auth/csrf/`). All API requests requiring authentication must include `credentials: "include"`.
 
 Default pagination is 10 items with `page_size` up to 100 for DRF paginated ViewSets/generic views. Partners, purchases, and sales use `page`, `page_size`, `count`, `total_pages`, `current_page`, `next_page`, `previous_page`, and `results`. Search/order/filter parameters are listed below.
 
@@ -16,15 +18,16 @@ Default pagination is 10 items with `page_size` up to 100 for DRF paginated View
 | Method | Route | Auth/context | Purpose |
 |---|---|---|---|
 | POST | `/api/auth/register/` | Public | Create staff user; body `name`, `email`, `password` (min 6) |
-| POST | `/api/auth/login/` | Public | Obtain access/refresh tokens and serialized user; logs attempt |
-| POST | `/api/auth/refresh/` | Public | SimpleJWT refresh; body `refresh` |
-| POST | `/api/auth/logout/` | JWT | Blacklist body `refresh`; 205 on success |
-| GET | `/api/auth/me/` | JWT | Return `{success, data}` current user |
+| POST | `/api/auth/login/` | Public | Authenticates user; sets HttpOnly `access_token` and `refresh_token` cookies; returns user profile |
+| POST | `/api/auth/refresh/` | Cookie | Reads `refresh_token` cookie; rotates tokens and sets new HttpOnly cookies |
+| POST | `/api/auth/logout/` | Cookie | Reads `refresh_token` cookie, blacklists it, and clears auth cookies; 200 on success |
+| GET | `/api/auth/csrf/` | Public | Sets `csrftoken` cookie for client-side CSRF handling |
+| GET | `/api/auth/me/` | Cookie | Return `{success, data}` current user profile |
 | GET | `/api/schema/` | Project route | OpenAPI schema |
 | GET | `/api/docs/` | Project route | Swagger UI |
 | GET | `/admin/` | Django admin | Admin site |
 
-Login is throttled by the configured `login` scope. Five failed attempts for an email within 15 minutes produce 429. Registration success is `{success: true, message: "User registered", data: ...}`. Login success is SimpleJWT data plus `user`. Authentication errors and serializer errors may use the global `{success:false,message,errors}` envelope.
+Login is throttled by the configured `login` scope. Five failed attempts for an email within 15 minutes produce 429. Registration success is `{success: true, message: "User registered", data: ...}`. Login success is `{success: true, message: "Login successful", data: { user: {...} }}`. Authentication errors and serializer errors use the global `{success:false,message,errors}` envelope.
 
 ## Tenant routes
 
