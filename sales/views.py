@@ -159,6 +159,7 @@ class InvoiceDetailAPIView(APIView):
         operation_id="invoices_destroy",
         responses={
             204: None,
+            400: OpenApiResponse(description="Validation error."),
             404: OpenApiResponse(description="Invoice not found."),
         },
     )
@@ -167,8 +168,12 @@ class InvoiceDetailAPIView(APIView):
         if not invoice:
             return Response({"message": "Invoice not found."}, status=status.HTTP_404_NOT_FOUND)
 
-        InvoiceService.delete_invoice(invoice, user=request.user)
-        return Response(status=status.HTTP_204_NO_CONTENT)
+        try:
+            InvoiceService.delete_invoice(invoice, user=request.user)
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        except (ValueError, DjangoValidationError) as e:
+            msg = e.messages[0] if hasattr(e, "messages") else str(e)
+            return Response({"error": msg}, status=status.HTTP_400_BAD_REQUEST)
 
 
 # =========================
@@ -290,6 +295,7 @@ class InvoiceItemDetailAPIView(APIView):
         operation_id="invoice_items_destroy",
         responses={
             204: None,
+            400: OpenApiResponse(description="Validation error."),
             404: OpenApiResponse(description="Invoice item not found."),
         },
     )
@@ -298,5 +304,9 @@ class InvoiceItemDetailAPIView(APIView):
         if not item:
             return Response({"message": "Invoice item not found."}, status=status.HTTP_404_NOT_FOUND)
 
-        InvoiceItemService.delete_invoice_item(item, user=request.user)
-        return Response(status=status.HTTP_204_NO_CONTENT)
+        try:
+            InvoiceItemService.delete_invoice_item(item, user=request.user)
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        except (ValueError, DjangoValidationError) as e:
+            msg = e.messages[0] if hasattr(e, "messages") else str(e)
+            return Response({"error": msg}, status=status.HTTP_400_BAD_REQUEST)

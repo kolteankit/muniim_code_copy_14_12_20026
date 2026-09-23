@@ -27,22 +27,37 @@ class InvoiceService:
     @staticmethod
     def delete_invoice(invoice, user=None):
         with transaction.atomic():
-            items = invoice.items.filter(is_active=True)
+            items = invoice.items.filter(is_active=True).select_related("product", "batch")
             for item in items:
-                # Reverse stock deducted by this sale item
-                record_stock_movement(
-                    business_id=invoice.business_id,
-                    location_id=invoice.location_id,
-                    product_id=item.product_id,
-                    quantity=item.quantity,
-                    movement_type=StockMovementType.ADJUSTMENT_IN,
-                    source_type="SALE_CANCEL",
-                    source_id=invoice.id,
-                    user=user,
-                    batch_id=item.batch_id,
-                    reason=f"Reversal due to Invoice {invoice.invoice_number} cancellation",
-                )
+                # Reverse stock deducted by this sale item if product and location are active
+                batch_id = item.batch_id
+                if batch_id and (not item.batch or not item.batch.is_active):
+                    batch_id = None
+
+                if (
+                    item.product
+                    and item.product.is_active
+                    and invoice.location
+                    and invoice.location.is_active
+                ):
+                    record_stock_movement(
+                        business_id=invoice.business_id,
+                        location_id=invoice.location_id,
+                        product_id=item.product_id,
+                        quantity=item.quantity,
+                        movement_type=StockMovementType.ADJUSTMENT_IN,
+                        source_type="SALE_CANCEL",
+                        source_id=invoice.id,
+                        user=user,
+                        batch_id=batch_id,
+                        reason=f"Reversal due to Invoice {invoice.invoice_number} cancellation",
+                    )
                 InvoiceItemRepository.delete(item)
+
+            # Unlink any prescriptions linked to this cancelled invoice
+            if hasattr(invoice, "prescriptions"):
+                invoice.prescriptions.update(invoice=None)
+
             InvoiceRepository.delete(invoice)
 
     @staticmethod
@@ -164,17 +179,27 @@ class InvoiceItemService:
     def delete_invoice_item(item, user=None):
         with transaction.atomic():
             invoice = item.invoice
-            record_stock_movement(
-                business_id=invoice.business_id,
-                location_id=invoice.location_id,
-                product_id=item.product_id,
-                quantity=item.quantity,
-                movement_type=StockMovementType.ADJUSTMENT_IN,
-                source_type="SALE_ITEM_DELETE",
-                source_id=invoice.id,
-                user=user,
-                batch_id=item.batch_id,
-                reason=f"Reversal due to item deletion on Invoice {invoice.invoice_number}",
-            )
+            batch_id = item.batch_id
+            if batch_id and (not item.batch or not item.batch.is_active):
+                batch_id = None
+
+            if (
+                item.product
+                and item.product.is_active
+                and invoice.location
+                and invoice.location.is_active
+            ):
+                record_stock_movement(
+                    business_id=invoice.business_id,
+                    location_id=invoice.location_id,
+                    product_id=item.product_id,
+                    quantity=item.quantity,
+                    movement_type=StockMovementType.ADJUSTMENT_IN,
+                    source_type="SALE_ITEM_DELETE",
+                    source_id=invoice.id,
+                    user=user,
+                    batch_id=batch_id,
+                    reason=f"Reversal due to item deletion on Invoice {invoice.invoice_number}",
+                )
             InvoiceItemRepository.delete(item)
             InvoiceService.recalculate_totals(invoice)

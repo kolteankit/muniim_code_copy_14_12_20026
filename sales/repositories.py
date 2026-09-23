@@ -1,4 +1,4 @@
-from .models import Invoice, InvoiceItem
+from .models import Invoice, InvoiceItem, SaleStatus
 
 
 class InvoiceRepository:
@@ -43,7 +43,8 @@ class InvoiceRepository:
     @staticmethod
     def delete(invoice):
         invoice.is_active = False
-        invoice.save(update_fields=["is_active"])
+        invoice.sale_status = SaleStatus.CANCELLED
+        invoice.save(update_fields=["is_active", "sale_status", "updated_at"])
 
 
 class InvoiceItemRepository:
