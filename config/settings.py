@@ -63,7 +63,7 @@ CSRF_COOKIE_SECURE = config(
 CSRF_COOKIE_HTTPONLY = False
 CSRF_COOKIE_SAMESITE = config(
     "CSRF_COOKIE_SAMESITE",
-    default="Lax"
+    default="None" #Lax
 )
 
 SECURE_HSTS_SECONDS = config(
@@ -236,9 +236,10 @@ AUTH_COOKIE_ACCESS = config("AUTH_COOKIE_ACCESS", default="access_token")
 AUTH_COOKIE_REFRESH = config("AUTH_COOKIE_REFRESH", default="refresh_token")
 AUTH_COOKIE_ACCESS_PATH = config("AUTH_COOKIE_ACCESS_PATH", default="/")
 AUTH_COOKIE_REFRESH_PATH = config("AUTH_COOKIE_REFRESH_PATH", default="/api/auth/")
-AUTH_COOKIE_SECURE = config("AUTH_COOKIE_SECURE", default=not DEBUG, cast=bool)
+
+AUTH_COOKIE_SECURE = config("AUTH_COOKIE_SECURE", default= True, cast=bool)
 AUTH_COOKIE_HTTPONLY = config("AUTH_COOKIE_HTTPONLY", default=True, cast=bool)
-AUTH_COOKIE_SAMESITE = config("AUTH_COOKIE_SAMESITE", default="Lax")
+AUTH_COOKIE_SAMESITE = config("AUTH_COOKIE_SAMESITE", default="None")
 
 SPECTACULAR_SETTINGS = {
     'TITLE': 'Mini ERP API',
