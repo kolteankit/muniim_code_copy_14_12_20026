@@ -7,10 +7,11 @@ from accounts.models import User
 from tenants.models import Business, BusinessMember, Location, MemberRole, IndustryType
 from catalog.models import Category, Unit, Product
 from partners.models import Customer
-from sales.models import Invoice, InvoiceItem
+from sales.models import Invoice, InvoiceItem, SaleStatus
 from sales.services import InvoiceService, InvoiceItemService
 from inventory.models import StockBalance, StockMovementType
 from inventory.services import record_stock_movement
+from pharmacy.models import Prescription
 
 
 class SalesMultiTenantTests(TestCase):
@@ -285,4 +286,153 @@ class SalesMultiTenantTests(TestCase):
         )
         self.assertEqual(len(detail_after_resp.data["items"]), 1)
         self.assertEqual(detail_after_resp.data["items"][0]["product_name"], "Mouse")
+
+    def test_delete_invoice_reverses_stock_and_marks_cancelled(self):
+        # 1. Create an invoice
+        res_inv = self.client.post(
+            "/api/invoices/",
+            {
+                "location": str(self.location.id),
+                "customer": str(self.customer.id),
+                "invoice_date": "2026-09-23",
+            },
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_inv.status_code, status.HTTP_201_CREATED)
+        inv_id = res_inv.data["id"]
+
+        # 2. Add item for 15 units (stock starts at 50, becomes 35)
+        res_item = self.client.post(
+            "/api/invoice-items/",
+            {
+                "invoice": inv_id,
+                "product": str(self.product.id),
+                "quantity": 15,
+                "unit_price": "700.00",
+            },
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_item.status_code, status.HTTP_201_CREATED)
+
+        balance = StockBalance.objects.get(location=self.location, product=self.product)
+        self.assertEqual(balance.quantity, 35)
+
+        # 3. Delete the invoice
+        del_resp = self.client.delete(
+            f"/api/invoices/{inv_id}/",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(del_resp.status_code, status.HTTP_204_NO_CONTENT)
+
+        # 4. Verify stock reversed back to 50
+        balance.refresh_from_db()
+        self.assertEqual(balance.quantity, 50)
+
+        # 5. Verify invoice is soft-deleted and status is CANCELLED
+        invoice = Invoice.objects.get(id=inv_id)
+        self.assertFalse(invoice.is_active)
+        self.assertEqual(invoice.sale_status, SaleStatus.CANCELLED)
+
+        # 6. Verify all items of this invoice are soft-deleted
+        for item in invoice.items.all():
+            self.assertFalse(item.is_active)
+
+        # 7. Verify GET on deleted invoice returns 404
+        get_resp = self.client.get(
+            f"/api/invoices/{inv_id}/",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(get_resp.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_delete_invoice_with_soft_deleted_product_succeeds_gracefully(self):
+        # 1. Create a product and seed stock
+        prod = Product.objects.create(
+            business=self.biz,
+            name="Temporary Product",
+            sku="TEMP-001",
+            category=self.category,
+            unit=self.unit,
+            purchase_price=Decimal("10.00"),
+            selling_price=Decimal("20.00"),
+        )
+        record_stock_movement(
+            business_id=self.biz.id,
+            location_id=self.location.id,
+            product_id=prod.id,
+            quantity=10,
+            movement_type=StockMovementType.PURCHASE_IN,
+            user=self.user,
+        )
+
+        # 2. Create invoice with this product
+        res_inv = self.client.post(
+            "/api/invoices/",
+            {
+                "location": str(self.location.id),
+                "customer": str(self.customer.id),
+                "invoice_date": "2026-09-23",
+            },
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        inv_id = res_inv.data["id"]
+
+        self.client.post(
+            "/api/invoice-items/",
+            {
+                "invoice": inv_id,
+                "product": str(prod.id),
+                "quantity": 4,
+                "unit_price": "20.00",
+            },
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+
+        # 3. Soft-delete the product
+        prod.soft_delete(user=self.user)
+        self.assertFalse(prod.is_active)
+
+        # 4. Deleting the invoice should succeed gracefully (not throw 500)
+        del_resp = self.client.delete(
+            f"/api/invoices/{inv_id}/",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(del_resp.status_code, status.HTTP_204_NO_CONTENT)
+
+        invoice = Invoice.objects.get(id=inv_id)
+        self.assertFalse(invoice.is_active)
+        self.assertEqual(invoice.sale_status, SaleStatus.CANCELLED)
+
+    def test_delete_invoice_unlinks_prescription(self):
+        # 1. Create invoice
+        res_inv = self.client.post(
+            "/api/invoices/",
+            {
+                "location": str(self.location.id),
+                "customer": str(self.customer.id),
+                "invoice_date": "2026-09-23",
+            },
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        inv_id = res_inv.data["id"]
+
+        # 2. Create prescription linked to this invoice
+        presc = Prescription.objects.create(
+            business=self.biz,
+            invoice_id=inv_id,
+            doctor_name="Dr. Smith",
+            patient_name="John Doe",
+            prescription_date="2026-09-23",
+        )
+        self.assertEqual(str(presc.invoice_id), inv_id)
+
+        # 3. Delete invoice
+        del_resp = self.client.delete(
+            f"/api/invoices/{inv_id}/",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(del_resp.status_code, status.HTTP_204_NO_CONTENT)
+
+        # 4. Verify prescription invoice FK is now None
+        presc.refresh_from_db()
+        self.assertIsNone(presc.invoice)
 
