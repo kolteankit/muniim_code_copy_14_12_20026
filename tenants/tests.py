@@ -392,6 +392,90 @@ class TenantFoundationTests(TestCase):
         self.assertTrue(elec_biz.has_feature("track_serials"))
         self.assertTrue(elec_biz.has_feature("track_batches"))
 
+    # =========================================================================
+    # 5. BUSINESS PROFILE & LOGO MANAGEMENT TESTS
+    # =========================================================================
+
+    def test_get_and_patch_business_profile(self):
+        # 1. Member can GET business profile
+        res_get = self.client_staff_a.get(
+            "/api/tenants/business-profile/",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(res_get.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_get.data["data"]["name"], "Alpha Retail")
+
+        # 2. Staff cannot PATCH business profile
+        res_patch_staff = self.client_staff_a.patch(
+            "/api/tenants/business-profile/",
+            {"name": "Staff Changed Name"},
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(res_patch_staff.status_code, status.HTTP_403_FORBIDDEN)
+
+        # 3. Owner can PATCH business profile
+        res_patch_owner = self.client_owner_a.patch(
+            "/api/tenants/business-profile/",
+            {
+                "name": "Alpha Superstore",
+                "website": "https://alpha.example.com",
+                "gstin": "27AABCU9603R1ZM",
+            },
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(res_patch_owner.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_patch_owner.data["data"]["name"], "Alpha Superstore")
+        self.assertEqual(res_patch_owner.data["data"]["website"], "https://alpha.example.com")
+        self.assertEqual(res_patch_owner.data["data"]["gstin"], "27AABCU9603R1ZM")
+
+    def test_upload_and_delete_business_logo(self):
+        import io
+        from PIL import Image
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        # Create dummy image in memory
+        img_buffer = io.BytesIO()
+        image = Image.new("RGB", (120, 80), color="red")
+        image.save(img_buffer, format="PNG")
+        img_buffer.seek(0)
+        uploaded_file = SimpleUploadedFile("test_logo.png", img_buffer.read(), content_type="image/png")
+
+        # 1. Staff cannot upload logo
+        res_staff = self.client_staff_a.post(
+            "/api/tenants/business-profile/logo/",
+            {"logo": uploaded_file},
+            format="multipart",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(res_staff.status_code, status.HTTP_403_FORBIDDEN)
+
+        # 2. Owner uploads logo
+        img_buffer.seek(0)
+        uploaded_file2 = SimpleUploadedFile("test_logo2.png", img_buffer.read(), content_type="image/png")
+        res_owner = self.client_owner_a.post(
+            "/api/tenants/business-profile/logo/",
+            {"logo": uploaded_file2},
+            format="multipart",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(res_owner.status_code, status.HTTP_200_OK)
+        self.assertIn("logo_url", res_owner.data["data"])
+        self.assertTrue(len(res_owner.data["data"]["logo_url"]) > 0)
+
+        self.biz_a.refresh_from_db()
+        self.assertTrue(bool(self.biz_a.logo))
+
+        # 3. Owner removes logo
+        res_del = self.client_owner_a.delete(
+            "/api/tenants/business-profile/logo/",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(res_del.status_code, status.HTTP_200_OK)
+
+        self.biz_a.refresh_from_db()
+        self.assertFalse(bool(self.biz_a.logo))
+
+
 
 class CurrentBusinessResolverUnitTests(SimpleTestCase):
     def setUp(self):

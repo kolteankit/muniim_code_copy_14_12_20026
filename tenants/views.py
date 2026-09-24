@@ -1,12 +1,20 @@
 from django.db import transaction
 from rest_framework import generics, viewsets, status
+from rest_framework.views import APIView
+from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from drf_spectacular.utils import extend_schema, extend_schema_view
+from drf_spectacular.utils import extend_schema, extend_schema_view, OpenApiResponse
 
 from core.permissions import IsBusinessMember
 from .models import Business, BusinessMember, Location, MemberRole, LocationType
-from .serializers import BusinessSerializer, BusinessMemberSerializer, LocationSerializer
+from .serializers import (
+    BusinessSerializer,
+    BusinessProfileSerializer,
+    BusinessLogoUploadSerializer,
+    BusinessMemberSerializer,
+    LocationSerializer,
+)
 from .permissions import IsBusinessOwner
 
 
@@ -167,3 +175,203 @@ class LocationViewSet(viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         instance.is_active = False
         instance.save(update_fields=["is_active"])
+
+
+@extend_schema(tags=["Tenants / Business Profile"])
+class BusinessProfileAPIView(APIView):
+    """
+    Business Profile API scoped to request.business_id.
+    - GET: Retrieve company profile, contact details, address, and logo URL. (Members can view)
+    - PATCH: Update company profile information. (Owner only)
+    """
+    permission_classes = [IsAuthenticated, IsBusinessMember]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def get(self, request):
+        business_id = getattr(request, "business_id", None)
+        business = Business.objects.filter(id=business_id, is_active=True).first()
+        if not business:
+            return Response(
+                {"success": False, "message": "Business not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = BusinessProfileSerializer(business, context={"request": request})
+        return Response(
+            {
+                "success": True,
+                "message": "Business profile retrieved successfully",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    @extend_schema(
+        request=BusinessProfileSerializer,
+        responses={
+            200: BusinessProfileSerializer,
+            400: OpenApiResponse(description="Validation error."),
+            403: OpenApiResponse(description="Only business owners can modify business profile."),
+            404: OpenApiResponse(description="Business not found."),
+        },
+    )
+    def patch(self, request):
+        business_id = getattr(request, "business_id", None)
+        business = Business.objects.filter(id=business_id, is_active=True).first()
+        if not business:
+            return Response(
+                {"success": False, "message": "Business not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        # Check Owner permission
+        is_owner = (
+            business.owner == request.user
+            or BusinessMember.objects.filter(
+                business_id=business_id,
+                user=request.user,
+                role=MemberRole.OWNER,
+                is_active=True,
+            ).exists()
+        )
+        if not is_owner:
+            return Response(
+                {"success": False, "message": "Only the business owner can update business profile."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        serializer = BusinessProfileSerializer(
+            business,
+            data=request.data,
+            partial=True,
+            context={"request": request},
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+
+        return Response(
+            {
+                "success": True,
+                "message": "Business profile updated successfully",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+@extend_schema(tags=["Tenants / Business Profile"])
+class BusinessLogoAPIView(APIView):
+    """
+    Dedicated logo upload & delete API for the active business (request.business_id).
+    - POST: Upload / replace logo (multipart/form-data with 'logo' file).
+    - DELETE: Remove existing business logo.
+    """
+    permission_classes = [IsAuthenticated, IsBusinessMember]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def _check_owner_permission(self, request, business):
+        return (
+            business.owner == request.user
+            or BusinessMember.objects.filter(
+                business=business,
+                user=request.user,
+                role=MemberRole.OWNER,
+                is_active=True,
+            ).exists()
+        )
+
+    @extend_schema(
+        request=BusinessLogoUploadSerializer,
+        responses={
+            200: OpenApiResponse(description="Logo uploaded successfully."),
+            400: OpenApiResponse(description="Invalid image file or format."),
+            403: OpenApiResponse(description="Only business owners can upload logo."),
+            404: OpenApiResponse(description="Business not found."),
+        },
+    )
+    def post(self, request):
+        business_id = getattr(request, "business_id", None)
+        business = Business.objects.filter(id=business_id, is_active=True).first()
+        if not business:
+            return Response(
+                {"success": False, "message": "Business not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        if not self._check_owner_permission(request, business):
+            return Response(
+                {"success": False, "message": "Only the business owner can manage the business logo."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        serializer = BusinessLogoUploadSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        logo_file = serializer.validated_data["logo"]
+
+        # If previous logo exists, delete file
+        if business.logo and hasattr(business.logo, "path"):
+            try:
+                import os
+                if os.path.isfile(business.logo.path):
+                    os.remove(business.logo.path)
+            except Exception:
+                pass
+
+        business.logo = logo_file
+        business.save(update_fields=["logo", "updated_at"])
+
+        logo_url = business.logo.url if business.logo else business.logo_url
+        return Response(
+            {
+                "success": True,
+                "message": "Business logo uploaded successfully",
+                "data": {
+                    "logo_url": logo_url,
+                },
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    @extend_schema(
+        responses={
+            200: OpenApiResponse(description="Logo removed successfully."),
+            403: OpenApiResponse(description="Only business owners can remove logo."),
+            404: OpenApiResponse(description="Business not found."),
+        },
+    )
+    def delete(self, request):
+        business_id = getattr(request, "business_id", None)
+        business = Business.objects.filter(id=business_id, is_active=True).first()
+        if not business:
+            return Response(
+                {"success": False, "message": "Business not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        if not self._check_owner_permission(request, business):
+            return Response(
+                {"success": False, "message": "Only the business owner can manage the business logo."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        if business.logo and hasattr(business.logo, "path"):
+            try:
+                import os
+                if os.path.isfile(business.logo.path):
+                    os.remove(business.logo.path)
+            except Exception:
+                pass
+
+        business.logo = None
+        business.logo_url = None
+        business.save(update_fields=["logo", "logo_url", "updated_at"])
+
+        return Response(
+            {
+                "success": True,
+                "message": "Business logo removed successfully.",
+            },
+            status=status.HTTP_200_OK,
+        )
+

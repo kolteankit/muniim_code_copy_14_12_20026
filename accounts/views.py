@@ -22,14 +22,21 @@ from .cookies import (
     get_refresh_token_from_request,
     set_auth_cookies,
 )
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
+from tenants.models import BusinessMember
 from .models import LoginAttempt, User
 from .serializers import (
+    ChangePasswordResponseSerializer,
+    ChangePasswordSerializer,
     EmptySerializer,
     LoginRequestSerializer,
     LoginResponseSerializer,
     LogoutResponseSerializer,
+    ProfileResponseSerializer,
     RefreshResponseSerializer,
     RegisterSerializer,
+    UserProfileUpdateSerializer,
     UserSerializer,
 )
 
@@ -285,18 +292,150 @@ class CsrfTokenView(APIView):
         )
 
 
+def get_user_profile_payload(user, business_id=None):
+    business_data = None
+    if business_id:
+        membership = BusinessMember.objects.filter(
+            business_id=business_id,
+            user=user,
+            is_active=True,
+        ).select_related("business").first()
+
+        if membership and membership.business and membership.business.is_active:
+            biz = membership.business
+            logo_val = getattr(biz, "logo", None)
+            logo_url = logo_val.url if logo_val and hasattr(logo_val, "url") else biz.logo_url
+            business_data = {
+                "id": str(biz.id),
+                "name": biz.name,
+                "industry_type": biz.industry_type,
+                "member_role": membership.role,
+                "phone": biz.phone,
+                "email": biz.email,
+                "gstin": biz.gstin,
+                "city": biz.city,
+                "state": biz.state,
+                "logo_url": logo_url,
+            }
+
+    return {
+        "user": UserSerializer(user).data,
+        "business": business_data,
+    }
+
+
 @extend_schema(
     tags=['Auth'],
-    responses={200: UserSerializer},
-    description="Returns the profile of the currently authenticated user based on the HttpOnly access_token cookie.",
+    responses={200: ProfileResponseSerializer},
+    description="Returns the profile of the currently authenticated user along with their active business context if X-Business-Id is supplied.",
 )
 class MeView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        business_id = getattr(request, "business_id", None)
+        payload = get_user_profile_payload(request.user, business_id=business_id)
         return Response(
             {
                 "success": True,
-                "data": UserSerializer(request.user).data,
-            }
+                "message": "Profile retrieved successfully",
+                "data": payload,
+            },
+            status=status.HTTP_200_OK,
         )
+
+    @extend_schema(
+        request=UserProfileUpdateSerializer,
+        responses={
+            200: ProfileResponseSerializer,
+            400: OpenApiResponse(description="Validation error."),
+        },
+        description="Updates allowed profile fields (name, phone, email) for the currently authenticated user.",
+    )
+    def patch(self, request):
+        serializer = UserProfileUpdateSerializer(request.user, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        user = serializer.save()
+        business_id = getattr(request, "business_id", None)
+        payload = get_user_profile_payload(user, business_id=business_id)
+        return Response(
+            {
+                "success": True,
+                "message": "Profile updated successfully",
+                "data": payload,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+@extend_schema(
+    tags=['Auth'],
+    request=ChangePasswordSerializer,
+    responses={
+        200: ChangePasswordResponseSerializer,
+        400: OpenApiResponse(description="Password validation error or incorrect current password."),
+    },
+    description="Allows the currently authenticated user to change their password and rotates HttpOnly JWT cookies.",
+)
+class ChangePasswordView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = ChangePasswordSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        current_password = serializer.validated_data["current_password"]
+        new_password = serializer.validated_data["new_password"]
+
+        if not request.user.check_password(current_password):
+            return Response(
+                {
+                    "success": False,
+                    "message": "Current password is incorrect.",
+                    "errors": {"current_password": ["Current password is incorrect."]},
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            validate_password(new_password, user=request.user)
+        except DjangoValidationError as e:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Password validation failed.",
+                    "errors": {"new_password": list(e.messages)},
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        request.user.set_password(new_password)
+        request.user.save()
+
+        # Invalidate old refresh token if present
+        old_refresh = get_refresh_token_from_request(request)
+        if old_refresh:
+            try:
+                token = RefreshToken(old_refresh)
+                token.blacklist()
+            except Exception:
+                pass
+
+        # Issue fresh JWT pair
+        new_refresh = RefreshToken.for_user(request.user)
+        new_access = str(new_refresh.access_token)
+
+        response = Response(
+            {
+                "success": True,
+                "message": "Password changed successfully.",
+            },
+            status=status.HTTP_200_OK,
+        )
+
+        set_auth_cookies(
+            response,
+            access_token=new_access,
+            refresh_token=str(new_refresh),
+        )
+        return response

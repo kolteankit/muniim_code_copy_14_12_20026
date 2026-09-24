@@ -170,17 +170,6 @@ class PharmacyTests(TestCase):
         self.assertEqual(batch_resp.status_code, status.HTTP_201_CREATED)
         batch_id = batch_resp.data["id"]
 
-        # Record opening stock movement
-        record_stock_movement(
-            business_id=self.pharma_biz.id,
-            location_id=self.pharma_loc.id,
-            product_id=self.medicine_product.id,
-            quantity=100,
-            movement_type=StockMovementType.ADJUSTMENT_IN,
-            batch_id=batch_id,
-            user=self.pharmacy_user,
-        )
-
         # Verify Initial Stock = 100
         balance = StockBalance.objects.get(business=self.pharma_biz, location=self.pharma_loc, product=self.medicine_product)
         self.assertEqual(balance.quantity, 100)

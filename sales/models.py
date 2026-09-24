@@ -18,6 +18,69 @@ class SaleStatus(models.TextChoices):
     CANCELLED = "CANCELLED", "Cancelled"
 
 
+class LogoPosition(models.TextChoices):
+    LEFT = "LEFT", "Left"
+    CENTER = "CENTER", "Center"
+    RIGHT = "RIGHT", "Right"
+
+
+class LogoSize(models.TextChoices):
+    SMALL = "SMALL", "Small"
+    MEDIUM = "MEDIUM", "Medium"
+    LARGE = "LARGE", "Large"
+
+
+class LogoSource(models.TextChoices):
+    BUSINESS = "BUSINESS", "Use Business Logo"
+    CUSTOM = "CUSTOM", "Upload Different Logo"
+    NONE = "NONE", "No Logo"
+
+
+def invoice_custom_logo_upload_path(instance, filename):
+    ext = filename.split('.')[-1]
+    return f"invoices/{instance.business_id}/{instance.id}/logo.{ext}"
+
+
+class InvoiceSettings(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    business = models.OneToOneField(
+        "tenants.Business",
+        on_delete=models.CASCADE,
+        related_name="invoice_settings",
+    )
+    show_logo = models.BooleanField(default=True)
+    logo_position = models.CharField(
+        max_length=10,
+        choices=LogoPosition.choices,
+        default=LogoPosition.LEFT,
+    )
+    logo_size = models.CharField(
+        max_length=10,
+        choices=LogoSize.choices,
+        default=LogoSize.MEDIUM,
+    )
+    show_business_name = models.BooleanField(default=True)
+    show_address = models.BooleanField(default=True)
+    show_phone = models.BooleanField(default=True)
+    show_email = models.BooleanField(default=True)
+    show_website = models.BooleanField(default=True)
+    show_gstin = models.BooleanField(default=True)
+    invoice_prefix = models.CharField(max_length=20, default="INV")
+    footer_message = models.CharField(
+        max_length=255,
+        blank=True,
+        null=True,
+        default="Thank you for doing business with us.",
+    )
+    terms_and_conditions = models.TextField(blank=True, null=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Invoice Settings ({self.business.name})"
+
+
 class Invoice(TenantModel):
     location = models.ForeignKey(
         "tenants.Location",
@@ -70,6 +133,16 @@ class Invoice(TenantModel):
         blank=True,
         null=True,
     )
+    logo_source = models.CharField(
+        max_length=10,
+        choices=LogoSource.choices,
+        default=LogoSource.BUSINESS,
+    )
+    custom_logo = models.ImageField(
+        upload_to=invoice_custom_logo_upload_path,
+        blank=True,
+        null=True,
+    )
     metadata = models.JSONField(
         default=dict,
         blank=True,
@@ -88,8 +161,19 @@ class Invoice(TenantModel):
     def save(self, *args, **kwargs):
         if not self.invoice_number:
             year = datetime.date.today().year
+            prefix = f"INV-{year}"
+            if self.business_id:
+                try:
+                    from tenants.models import Business
+                    biz = Business.objects.filter(id=self.business_id).first()
+                    if biz and hasattr(biz, "invoice_settings") and biz.invoice_settings:
+                        inv_prefix = biz.invoice_settings.invoice_prefix.strip()
+                        if inv_prefix:
+                            prefix = f"{inv_prefix}-{year}"
+                except Exception:
+                    pass
             self.invoice_number = generate_sequential_code(
-                Invoice, "invoice_number", f"INV-{year}"
+                Invoice, "invoice_number", prefix
             )
         super().save(*args, **kwargs)
 

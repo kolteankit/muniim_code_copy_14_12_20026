@@ -3,6 +3,7 @@ from django.http import FileResponse
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.exceptions import ValidationError
@@ -11,8 +12,132 @@ from drf_spectacular.utils import extend_schema, OpenApiResponse, OpenApiTypes
 from core.permissions import IsBusinessMember
 from core.renderers import PDFRenderer
 from rest_framework.renderers import JSONRenderer
-from .serializers import InvoiceSerializer, InvoiceItemSerializer
+from .models import InvoiceSettings
+from .serializers import InvoiceSerializer, InvoiceItemSerializer, InvoiceSettingsSerializer
 from .services import InvoiceService, InvoiceItemService
+
+
+# =========================
+# Invoice Settings API
+# =========================
+
+@extend_schema(tags=["Invoice Settings"])
+class InvoiceSettingsAPIView(APIView):
+    """
+    API for managing invoice presentation settings scoped to request.business_id.
+    - GET: Retrieve active invoice settings for the business (creates defaults if missing).
+    - PUT / PATCH: Update invoice branding, display toggles, logo layout, and footer terms (Owner/Manager).
+    """
+    permission_classes = [IsAuthenticated, IsBusinessMember]
+
+    def _get_or_create_settings(self, business_id):
+        from tenants.models import Business
+        business = Business.objects.filter(id=business_id, is_active=True).first()
+        if not business:
+            return None
+        settings_obj, _ = InvoiceSettings.objects.get_or_create(
+            business=business,
+            defaults={
+                "show_logo": True,
+                "logo_position": "LEFT",
+                "logo_size": "MEDIUM",
+                "show_business_name": True,
+                "show_address": True,
+                "show_phone": True,
+                "show_email": True,
+                "show_website": True,
+                "show_gstin": True,
+                "invoice_prefix": "INV",
+                "footer_message": "Thank you for doing business with us.",
+            },
+        )
+        return settings_obj
+
+    def _check_manage_permission(self, request):
+        from tenants.models import BusinessMember, MemberRole, Business
+        biz = Business.objects.filter(id=request.business_id).first()
+        if biz and biz.owner == request.user:
+            return True
+        return BusinessMember.objects.filter(
+            business_id=request.business_id,
+            user=request.user,
+            role__in=[MemberRole.OWNER, MemberRole.MANAGER],
+            is_active=True,
+        ).exists()
+
+    @extend_schema(
+        responses={
+            200: InvoiceSettingsSerializer,
+            404: OpenApiResponse(description="Business not found."),
+        },
+    )
+    def get(self, request):
+        settings_obj = self._get_or_create_settings(request.business_id)
+        if not settings_obj:
+            return Response(
+                {"success": False, "message": "Business not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        serializer = InvoiceSettingsSerializer(settings_obj, context={"request": request})
+        return Response(
+            {
+                "success": True,
+                "message": "Invoice settings retrieved successfully",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    @extend_schema(
+        request=InvoiceSettingsSerializer,
+        responses={
+            200: InvoiceSettingsSerializer,
+            400: OpenApiResponse(description="Validation error."),
+            403: OpenApiResponse(description="Permission denied."),
+            404: OpenApiResponse(description="Business not found."),
+        },
+    )
+    def put(self, request):
+        return self._update(request, partial=False)
+
+    @extend_schema(
+        request=InvoiceSettingsSerializer,
+        responses={
+            200: InvoiceSettingsSerializer,
+            400: OpenApiResponse(description="Validation error."),
+            403: OpenApiResponse(description="Permission denied."),
+            404: OpenApiResponse(description="Business not found."),
+        },
+    )
+    def patch(self, request):
+        return self._update(request, partial=True)
+
+    def _update(self, request, partial):
+        if not self._check_manage_permission(request):
+            return Response(
+                {"success": False, "message": "Only business owners and managers can update invoice settings."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        settings_obj = self._get_or_create_settings(request.business_id)
+        if not settings_obj:
+            return Response(
+                {"success": False, "message": "Business not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = InvoiceSettingsSerializer(
+            settings_obj,
+            data=request.data,
+            partial=partial,
+            context={"request": request},
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response({
+            "success": True,
+            "message": "Invoice settings updated successfully",
+            "data": serializer.data,
+        })
 
 
 # =========================
@@ -21,6 +146,7 @@ from .services import InvoiceService, InvoiceItemService
 
 class InvoiceListCreateAPIView(APIView):
     permission_classes = [IsAuthenticated, IsBusinessMember]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     @extend_schema(
         tags=["Invoices"],

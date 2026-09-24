@@ -4,19 +4,18 @@ from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, Permis
 
 
 class UserManager(BaseUserManager):
-    def create_user(self, email, name, password=None, role='staff'):
+    def create_user(self, email, name, password=None, role='staff', **extra_fields):
         if not email:
             raise ValueError('Email is required')
-        user = self.model(email=self.normalize_email(email), name=name, role=role)
+        user = self.model(email=self.normalize_email(email), name=name, role=role, **extra_fields)
         user.set_password(password)   # handles hashing (PBKDF2) automatically
         user.save(using=self._db)
         return user
 
-    def create_superuser(self, email, name, password=None):
-        user = self.create_user(email, name, password, role='admin')
-        user.is_staff = True
-        user.is_superuser = True
-        user.save(using=self._db)
+    def create_superuser(self, email, name, password=None, **extra_fields):
+        extra_fields.setdefault('is_staff', True)
+        extra_fields.setdefault('is_superuser', True)
+        user = self.create_user(email, name, password, role='admin', **extra_fields)
         return user
 
 

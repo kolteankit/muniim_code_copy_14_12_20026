@@ -1,14 +1,21 @@
 from django.urls import path
-
 from .views import (
-    InvoiceListCreateAPIView,
     InvoiceDetailAPIView,
-    InvoicePDFAPIView,
-    InvoiceItemListCreateAPIView,
     InvoiceItemDetailAPIView,
+    InvoiceItemListCreateAPIView,
+    InvoiceListCreateAPIView,
+    InvoicePDFAPIView,
+    InvoiceSettingsAPIView,
 )
 
 urlpatterns = [
+    # Invoice Settings
+    path(
+        "invoice-settings/",
+        InvoiceSettingsAPIView.as_view(),
+        name="invoice-settings",
+    ),
+
     # Invoice APIs
     path(
         "invoices/",

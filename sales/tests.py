@@ -436,3 +436,92 @@ class SalesMultiTenantTests(TestCase):
         presc.refresh_from_db()
         self.assertIsNone(presc.invoice)
 
+    def test_invoice_settings_get_and_patch(self):
+        # 1. GET settings initializes default settings
+        res_get = self.client.get(
+            "/api/invoice-settings/",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_get.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_get.data["data"]["invoice_prefix"], "INV")
+        self.assertTrue(res_get.data["data"]["show_logo"])
+
+        # 2. PATCH settings (e.g. change prefix and footer message)
+        res_patch = self.client.patch(
+            "/api/invoice-settings/",
+            {
+                "invoice_prefix": "ALPHA-INV",
+                "footer_message": "Custom footer note.",
+                "logo_position": "CENTER",
+            },
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_patch.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_patch.data["data"]["invoice_prefix"], "ALPHA-INV")
+        self.assertEqual(res_patch.data["data"]["logo_position"], "CENTER")
+
+        # 3. Subsequent invoice uses configured prefix
+        res_inv = self.client.post(
+            "/api/invoices/",
+            {
+                "location": str(self.location.id),
+                "customer": str(self.customer.id),
+                "invoice_date": "2026-09-24",
+            },
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_inv.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(res_inv.data["invoice_number"].startswith("ALPHA-INV-"))
+
+    def test_invoice_with_custom_logo_and_pdf_download(self):
+        import io
+        from PIL import Image
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        img_buffer = io.BytesIO()
+        image = Image.new("RGB", (100, 100), color="green")
+        image.save(img_buffer, format="PNG")
+        img_buffer.seek(0)
+        uploaded_logo = SimpleUploadedFile("custom_logo.png", img_buffer.read(), content_type="image/png")
+
+        # 1. Create invoice with custom logo
+        res_inv = self.client.post(
+            "/api/invoices/",
+            {
+                "location": str(self.location.id),
+                "customer": str(self.customer.id),
+                "invoice_date": "2026-09-24",
+                "logo_source": "CUSTOM",
+                "custom_logo": uploaded_logo,
+            },
+            format="multipart",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_inv.status_code, status.HTTP_201_CREATED)
+        inv_id = res_inv.data["id"]
+        self.assertEqual(res_inv.data["logo_source"], "CUSTOM")
+        self.assertTrue(bool(res_inv.data["effective_logo_url"]))
+
+        # 2. Add line item
+        self.client.post(
+            "/api/invoice-items/",
+            {
+                "invoice": inv_id,
+                "product": str(self.product.id),
+                "quantity": 2,
+                "unit_price": "700.00",
+            },
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+
+        # 3. Download PDF and ensure 200 OK with binary application/pdf
+        res_pdf = self.client.get(
+            f"/api/invoices/{inv_id}/pdf/",
+            HTTP_ACCEPT="application/pdf",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_pdf.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_pdf["Content-Type"], "application/pdf")
+        self.assertTrue(len(res_pdf.getvalue()) > 100)
+
+

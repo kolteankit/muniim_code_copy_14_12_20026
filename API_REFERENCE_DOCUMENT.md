@@ -22,7 +22,9 @@ Default pagination is 10 items with `page_size` up to 100 for DRF paginated View
 | POST | `/api/auth/refresh/` | Cookie | Reads `refresh_token` cookie; rotates tokens and sets new HttpOnly cookies |
 | POST | `/api/auth/logout/` | Cookie | Reads `refresh_token` cookie, blacklists it, and clears auth cookies; 200 on success |
 | GET | `/api/auth/csrf/` | Public | Sets `csrftoken` cookie for client-side CSRF handling |
-| GET | `/api/auth/me/` | Cookie | Return `{success, data}` current user profile |
+| GET | `/api/auth/me/` (or `/profile/`) | Cookie | Return `{success, message, data: {user, business}}` for current user + active business |
+| PATCH | `/api/auth/me/` (or `/profile/`) | Cookie | Update allowed user fields (`name`, `email`, `phone`); blocks role/status/security fields |
+| POST | `/api/auth/change-password/` | Cookie | Change password; verifies current password, hashes new password, and rotates JWT cookies |
 | GET | `/api/schema/` | Project route | OpenAPI schema |
 | GET | `/api/docs/` | Project route | Swagger UI |
 | GET | `/admin/` | Django admin | Admin site |
@@ -37,6 +39,10 @@ All ViewSet routes support standard DRF list/retrieve/create/update/partial-upda
 |---|---|---|
 | Businesses | `/api/tenants/businesses/` and `/<uuid:pk>/` | `BusinessSerializer` fields; create automatically adds owner membership and Main Store |
 | My businesses | `GET /api/tenants/my-businesses/` | Active memberships; no business header |
+| Business Profile | `GET /api/tenants/business-profile/` | Header selects business; returns full company info, address, GSTIN, website, logo URL |
+| Business Profile Update | `PATCH /api/tenants/business-profile/` | Header selects business; owner-only; update name, address, GSTIN, website, phone, email |
+| Business Logo Upload | `POST /api/tenants/business-profile/logo/` | Header selects business; owner-only; multipart/form-data with `logo` image (PNG, JPEG, WebP <= 2MB) |
+| Business Logo Remove | `DELETE /api/tenants/business-profile/logo/` | Header selects business; owner-only; removes business logo file |
 | Members | `/api/tenants/members/` and `/<uuid:pk>/` | Header selects business; body includes user and role |
 | Locations | `/api/tenants/locations/` and `/<uuid:pk>/` | Header selects business; `type` is STORE/WAREHOUSE |
 

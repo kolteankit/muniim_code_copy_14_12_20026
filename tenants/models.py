@@ -70,6 +70,11 @@ class LocationType(models.TextChoices):
     WAREHOUSE = "WAREHOUSE", "Warehouse"
 
 
+def business_logo_upload_path(instance, filename):
+    ext = filename.split('.')[-1]
+    return f"businesses/{instance.id}/logo.{ext}"
+
+
 class Business(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     owner = models.ForeignKey(
@@ -86,12 +91,14 @@ class Business(models.Model):
     features = models.JSONField(default=dict, blank=True)
     phone = models.CharField(max_length=20, blank=True, null=True)
     email = models.EmailField(blank=True, null=True)
+    website = models.URLField(max_length=255, blank=True, null=True)
     address_line1 = models.CharField(max_length=200, blank=True, null=True)
     address_line2 = models.CharField(max_length=200, blank=True, null=True)
     city = models.CharField(max_length=100, blank=True, null=True)
     state = models.CharField(max_length=100, blank=True, null=True)
     pincode = models.CharField(max_length=10, blank=True, null=True)
     gstin = models.CharField(max_length=20, blank=True, null=True)
+    logo = models.ImageField(upload_to=business_logo_upload_path, blank=True, null=True)
     logo_url = models.URLField(blank=True, null=True)
     currency = models.CharField(max_length=10, default="INR")
     timezone = models.CharField(max_length=50, default="Asia/Kolkata")

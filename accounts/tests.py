@@ -75,7 +75,110 @@ class AuthTests(TestCase):
         resp = self.client.get(self.me_url)
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertTrue(resp.data.get('success'))
-        self.assertEqual(resp.data['data']['email'], "user@test.com")
+        self.assertEqual(resp.data['data']['user']['email'], "user@test.com")
+
+    def test_profile_with_active_business_context(self):
+        from tenants.models import Business, BusinessMember, MemberRole
+        user = User.objects.create_user(email="biz_profile@test.com", name="Biz User", password="test1234")
+        biz = Business.objects.create(name="Pharma Corp", owner=user, industry_type="PHARMACY")
+        BusinessMember.objects.create(business=biz, user=user, role=MemberRole.OWNER, is_active=True)
+
+        refresh = RefreshToken.for_user(user)
+        self.client.cookies['access_token'] = str(refresh.access_token)
+
+        # 1. GET without X-Business-Id
+        resp1 = self.client.get(self.me_url)
+        self.assertEqual(resp1.status_code, status.HTTP_200_OK)
+        self.assertIsNone(resp1.data["data"]["business"])
+
+        # 2. GET with X-Business-Id
+        resp2 = self.client.get(self.me_url, HTTP_X_BUSINESS_ID=str(biz.id))
+        self.assertEqual(resp2.status_code, status.HTTP_200_OK)
+        self.assertIsNotNone(resp2.data["data"]["business"])
+        self.assertEqual(resp2.data["data"]["business"]["name"], "Pharma Corp")
+        self.assertEqual(resp2.data["data"]["business"]["member_role"], "OWNER")
+
+    def test_patch_profile_updates_allowed_fields(self):
+        user = User.objects.create_user(email="patch_me@test.com", name="Old Name", phone="1111111111", password="test1234")
+        refresh = RefreshToken.for_user(user)
+        self.client.cookies['access_token'] = str(refresh.access_token)
+
+        patch_data = {
+            "name": "New Name",
+            "phone": "9999999999",
+            "email": "new_email@test.com",
+            "role": "admin",  # Should be ignored / protected
+            "is_staff": True,  # Should be ignored / protected
+        }
+        resp = self.client.patch(self.me_url, patch_data)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data["data"]["user"]["name"], "New Name")
+        self.assertEqual(resp.data["data"]["user"]["phone"], "9999999999")
+        self.assertEqual(resp.data["data"]["user"]["email"], "new_email@test.com")
+        self.assertEqual(resp.data["data"]["user"]["role"], "staff")  # Role remains staff!
+
+        user.refresh_from_db()
+        self.assertEqual(user.name, "New Name")
+        self.assertEqual(user.phone, "9999999999")
+        self.assertEqual(user.email, "new_email@test.com")
+        self.assertEqual(user.role, "staff")
+        self.assertFalse(user.is_staff)
+
+    def test_patch_profile_rejects_duplicate_email(self):
+        User.objects.create_user(email="existing@test.com", name="Existing", password="test1234")
+        user = User.objects.create_user(email="editor@test.com", name="Editor", password="test1234")
+        refresh = RefreshToken.for_user(user)
+        self.client.cookies['access_token'] = str(refresh.access_token)
+
+        resp = self.client.patch(self.me_url, {"email": "existing@test.com"})
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("email", resp.data.get("errors", resp.data))
+
+    def test_change_password_flow(self):
+        user = User.objects.create_user(email="changepwd@test.com", name="Change Pwd", password="OldPassword123!")
+        refresh = RefreshToken.for_user(user)
+        self.client.cookies['access_token'] = str(refresh.access_token)
+        self.client.cookies['refresh_token'] = str(refresh)
+
+        # 1. Incorrect current password
+        resp_fail = self.client.post("/api/auth/change-password/", {
+            "current_password": "WrongPassword!",
+            "new_password": "NewSecurePassword456!",
+            "confirm_password": "NewSecurePassword456!",
+        })
+        self.assertEqual(resp_fail.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("Current password is incorrect", resp_fail.data["message"])
+
+        # 2. Mismatched confirmation password
+        resp_mismatch = self.client.post("/api/auth/change-password/", {
+            "current_password": "OldPassword123!",
+            "new_password": "NewSecurePassword456!",
+            "confirm_password": "DifferentPassword456!",
+        })
+        self.assertEqual(resp_mismatch.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 3. Successful change password
+        resp_ok = self.client.post("/api/auth/change-password/", {
+            "current_password": "OldPassword123!",
+            "new_password": "NewSecurePassword456!",
+            "confirm_password": "NewSecurePassword456!",
+        })
+        self.assertEqual(resp_ok.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp_ok.data["message"], "Password changed successfully.")
+        self.assertIn('access_token', resp_ok.cookies)
+        self.assertIn('refresh_token', resp_ok.cookies)
+
+        # 4. Old password no longer works for login
+        user.refresh_from_db()
+        self.assertFalse(user.check_password("OldPassword123!"))
+        self.assertTrue(user.check_password("NewSecurePassword456!"))
+
+        # 5. New password works on login endpoint
+        login_resp = self.client.post(self.login_url, {
+            "email": "changepwd@test.com",
+            "password": "NewSecurePassword456!",
+        })
+        self.assertEqual(login_resp.status_code, status.HTTP_200_OK)
 
     def test_refresh_without_cookie_returns_401(self):
         resp = self.client.post(self.refresh_url, {})
@@ -181,4 +284,4 @@ class AuthTests(TestCase):
     def test_csrf_endpoint_sets_csrf_cookie(self):
         resp = self.client.get(self.csrf_url)
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertIn('csrftoken', resp.cookies)
+        self.assertIn('csrftoken', resp.cookies)

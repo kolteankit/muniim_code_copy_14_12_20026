@@ -1,6 +1,33 @@
 from rest_framework import serializers
 from drf_spectacular.utils import extend_schema_field
-from .models import Invoice, InvoiceItem
+from tenants.serializers import validate_logo_image
+from .models import Invoice, InvoiceItem, InvoiceSettings
+
+
+class InvoiceSettingsSerializer(serializers.ModelSerializer):
+    business_name = serializers.CharField(source="business.name", read_only=True)
+
+    class Meta:
+        model = InvoiceSettings
+        fields = [
+            "id",
+            "business",
+            "business_name",
+            "show_logo",
+            "logo_position",
+            "logo_size",
+            "show_business_name",
+            "show_address",
+            "show_phone",
+            "show_email",
+            "show_website",
+            "show_gstin",
+            "invoice_prefix",
+            "footer_message",
+            "terms_and_conditions",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "business", "business_name", "updated_at"]
 
 
 class InvoiceItemSerializer(serializers.ModelSerializer):
@@ -64,6 +91,7 @@ class InvoiceSerializer(serializers.ModelSerializer):
     customer_name = serializers.CharField(source="customer.name", read_only=True)
     location_name = serializers.CharField(source="location.name", read_only=True)
     items = serializers.SerializerMethodField()
+    effective_logo_url = serializers.SerializerMethodField()
 
     class Meta:
         model = Invoice
@@ -90,6 +118,22 @@ class InvoiceSerializer(serializers.ModelSerializer):
             return InvoiceItemSerializer(items, many=True, context=self.context).data
         return []
 
+    def get_effective_logo_url(self, obj):
+        if obj.logo_source == "NONE":
+            return None
+        if obj.logo_source == "CUSTOM" and obj.custom_logo:
+            return obj.custom_logo.url
+        if obj.business and obj.business.logo:
+            return obj.business.logo.url
+        if obj.business:
+            return obj.business.logo_url
+        return None
+
+    def validate_custom_logo(self, value):
+        if value:
+            validate_logo_image(value)
+        return value
+
     def validate_location(self, value):
         request = self.context.get("request")
         if request and hasattr(request, "business_id") and request.business_id:
@@ -103,4 +147,4 @@ class InvoiceSerializer(serializers.ModelSerializer):
             if request and hasattr(request, "business_id") and request.business_id:
                 if str(value.business_id) != str(request.business_id):
                     raise serializers.ValidationError("Customer does not belong to this business.")
-        return value
+        return value
