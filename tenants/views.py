@@ -281,7 +281,19 @@ class BusinessLogoAPIView(APIView):
         )
 
     @extend_schema(
-        request=BusinessLogoUploadSerializer,
+        request={
+            "multipart/form-data": {
+                "type": "object",
+                "properties": {
+                    "logo": {
+                        "type": "string",
+                        "format": "binary",
+                        "description": "Select store logo image (PNG, JPG, WEBP)",
+                    }
+                },
+                "required": ["logo"],
+            }
+        },
         responses={
             200: OpenApiResponse(description="Logo uploaded successfully."),
             400: OpenApiResponse(description="Invalid image file or format."),

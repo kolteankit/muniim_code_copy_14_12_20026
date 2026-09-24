@@ -56,7 +56,6 @@ mini_erp/
 ├── reports/                           # Reporting queries and response serializers
 ├── pharmacy/                          # Medicine profiles and prescriptions (vertical pluggable module)
 ├── static/                            # Static source directory
-├── templates/invoice_template.html    # Present template; PDF services use ReportLab directly
 └── *.md                               # Documentation
 ```
 
