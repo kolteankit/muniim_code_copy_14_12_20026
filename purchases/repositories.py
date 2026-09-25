@@ -1,4 +1,4 @@
-from .models import Purchase, PurchaseItem
+from .models import Purchase, PurchaseItem, PurchaseStatus
 
 
 class PurchaseRepository:
@@ -43,7 +43,8 @@ class PurchaseRepository:
     @staticmethod
     def delete(purchase):
         purchase.is_active = False
-        purchase.save(update_fields=["is_active"])
+        purchase.status = PurchaseStatus.CANCELLED
+        purchase.save(update_fields=["is_active", "status", "updated_at"])
 
 
 class PurchaseItemRepository:
@@ -85,4 +86,4 @@ class PurchaseItemRepository:
     @staticmethod
     def delete(item):
         item.is_active = False
-        item.save(update_fields=["is_active"])
+        item.save(update_fields=["is_active", "updated_at"])

@@ -160,6 +160,7 @@ class PurchaseDetailAPIView(APIView):
         operation_id="purchases_destroy",
         responses={
             204: None,
+            400: OpenApiResponse(description="Validation error."),
             404: OpenApiResponse(description="Purchase not found."),
         },
     )
@@ -167,8 +168,12 @@ class PurchaseDetailAPIView(APIView):
         purchase = PurchaseService.get_purchase(pk, request.business_id)
         if not purchase:
             return Response({"message": "Purchase not found."}, status=status.HTTP_404_NOT_FOUND)
-        PurchaseService.delete_purchase(purchase, request.user)
-        return Response(status=status.HTTP_204_NO_CONTENT)
+        try:
+            PurchaseService.delete_purchase(purchase, request.user)
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        except (ValueError, DjangoValidationError) as e:
+            msg = e.messages[0] if hasattr(e, "messages") else str(e)
+            return Response({"error": msg}, status=status.HTTP_400_BAD_REQUEST)
 
 
 class PurchasePDFAPIView(APIView):
@@ -272,6 +277,7 @@ class PurchaseItemDetailAPIView(APIView):
         operation_id="purchase_items_destroy",
         responses={
             204: None,
+            400: OpenApiResponse(description="Validation error."),
             404: OpenApiResponse(description="Purchase item not found."),
         },
     )
@@ -279,5 +285,9 @@ class PurchaseItemDetailAPIView(APIView):
         item = PurchaseItemService.get_purchase_item(pk, request.business_id)
         if not item:
             return Response({"message": "Purchase item not found."}, status=status.HTTP_404_NOT_FOUND)
-        PurchaseItemService.delete_purchase_item(item, request.user)
-        return Response(status=status.HTTP_204_NO_CONTENT)
+        try:
+            PurchaseItemService.delete_purchase_item(item, request.user)
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        except (ValueError, DjangoValidationError) as e:
+            msg = e.messages[0] if hasattr(e, "messages") else str(e)
+            return Response({"error": msg}, status=status.HTTP_400_BAD_REQUEST)

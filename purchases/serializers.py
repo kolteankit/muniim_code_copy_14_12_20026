@@ -1,5 +1,6 @@
 from rest_framework import serializers
-from .models import Purchase, PurchaseItem
+from drf_spectacular.utils import extend_schema_field
+from .models import Purchase, PurchaseItem, PurchaseStatus
 
 
 class PurchaseItemSerializer(serializers.ModelSerializer):
@@ -25,6 +26,8 @@ class PurchaseItemSerializer(serializers.ModelSerializer):
         business_id = getattr(request, "business_id", None) if request else None
         if business_id and str(value.business_id) != str(business_id):
             raise serializers.ValidationError("Purchase does not belong to your business.")
+        if not value.is_active or value.status == PurchaseStatus.CANCELLED:
+            raise serializers.ValidationError("Cannot add items to an inactive or cancelled purchase.")
         return value
 
     def validate_product(self, value):
@@ -56,7 +59,7 @@ class PurchaseItemSerializer(serializers.ModelSerializer):
 class PurchaseSerializer(serializers.ModelSerializer):
     supplier_name = serializers.CharField(source="supplier.name", read_only=True)
     location_name = serializers.CharField(source="location.name", read_only=True)
-    items = PurchaseItemSerializer(many=True, read_only=True)
+    items = serializers.SerializerMethodField()
 
     class Meta:
         model = Purchase
@@ -75,6 +78,13 @@ class PurchaseSerializer(serializers.ModelSerializer):
             "updated_at",
             "is_active",
         ]
+
+    @extend_schema_field(PurchaseItemSerializer(many=True))
+    def get_items(self, obj):
+        if hasattr(obj, "items"):
+            items = [item for item in obj.items.all() if item.is_active]
+            return PurchaseItemSerializer(items, many=True, context=self.context).data
+        return []
 
     def validate_location(self, value):
         request = self.context.get("request")

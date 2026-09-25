@@ -284,4 +284,32 @@ class AuthTests(TestCase):
     def test_csrf_endpoint_sets_csrf_cookie(self):
         resp = self.client.get(self.csrf_url)
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertIn('csrftoken', resp.cookies)
+        self.assertIn('csrftoken', resp.cookies)
+
+    def test_update_user_profile_success(self):
+        user = User.objects.create_user(email="update_me@test.com", name="Original Name", password="testpassword")
+        refresh = RefreshToken.for_user(user)
+        self.client.cookies['access_token'] = str(refresh.access_token)
+
+        # Update name and phone via PATCH /api/auth/me/
+        resp = self.client.patch(self.me_url, {"name": "New Name", "phone": "9876543210"}, format="json")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertTrue(resp.data.get("success"))
+        self.assertEqual(resp.data["data"]["user"]["name"], "New Name")
+        self.assertEqual(resp.data["data"]["user"]["phone"], "9876543210")
+
+        # Verify DB persisted
+        user.refresh_from_db()
+        self.assertEqual(user.name, "New Name")
+        self.assertEqual(user.phone, "9876543210")
+
+    def test_update_user_profile_duplicate_email_fails(self):
+        User.objects.create_user(email="existing@test.com", name="Existing", password="testpassword")
+        user = User.objects.create_user(email="updater@test.com", name="Updater", password="testpassword")
+        refresh = RefreshToken.for_user(user)
+        self.client.cookies['access_token'] = str(refresh.access_token)
+
+        resp = self.client.patch(self.me_url, {"email": "existing@test.com"}, format="json")
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(resp.data.get("success"))
+

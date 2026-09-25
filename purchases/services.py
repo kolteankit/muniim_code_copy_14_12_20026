@@ -28,21 +28,31 @@ class PurchaseService:
     @staticmethod
     def delete_purchase(purchase, user=None):
         with transaction.atomic():
-            items = purchase.items.filter(is_active=True)
+            items = purchase.items.filter(is_active=True).select_related("product", "batch")
             for item in items:
-                # Reverse stock added by this purchase item
-                record_stock_movement(
-                    business_id=purchase.business_id,
-                    location_id=purchase.location_id,
-                    product_id=item.product_id,
-                    quantity=item.quantity,
-                    movement_type=StockMovementType.ADJUSTMENT_OUT,
-                    source_type="PURCHASE_CANCEL",
-                    source_id=purchase.id,
-                    user=user,
-                    batch_id=item.batch_id,
-                    reason=f"Reversal due to Purchase {purchase.purchase_number} cancellation",
-                )
+                # Reverse stock added by this purchase item if product and location are active
+                batch_id = item.batch_id
+                if batch_id and (not item.batch or not item.batch.is_active):
+                    batch_id = None
+
+                if (
+                    item.product
+                    and item.product.is_active
+                    and purchase.location
+                    and purchase.location.is_active
+                ):
+                    record_stock_movement(
+                        business_id=purchase.business_id,
+                        location_id=purchase.location_id,
+                        product_id=item.product_id,
+                        quantity=item.quantity,
+                        movement_type=StockMovementType.ADJUSTMENT_OUT,
+                        source_type="PURCHASE_CANCEL",
+                        source_id=purchase.id,
+                        user=user,
+                        batch_id=batch_id,
+                        reason=f"Reversal due to Purchase {purchase.purchase_number} cancellation",
+                    )
                 PurchaseItemRepository.delete(item)
             PurchaseRepository.delete(purchase)
 
@@ -109,6 +119,7 @@ class PurchaseService:
             if y < 100:
                 pdf.showPage()
                 y = 800
+                pdf.setFont("Helvetica", 10)
 
         y -= 20
         pdf.setFont("Helvetica-Bold", 12)
@@ -165,17 +176,27 @@ class PurchaseItemService:
     def delete_purchase_item(item, user=None):
         with transaction.atomic():
             purchase = item.purchase
-            record_stock_movement(
-                business_id=purchase.business_id,
-                location_id=purchase.location_id,
-                product_id=item.product_id,
-                quantity=item.quantity,
-                movement_type=StockMovementType.ADJUSTMENT_OUT,
-                source_type="PURCHASE_ITEM_DELETE",
-                source_id=purchase.id,
-                user=user,
-                batch_id=item.batch_id,
-                reason=f"Reversal due to item deletion on Purchase {purchase.purchase_number}",
-            )
+            batch_id = item.batch_id
+            if batch_id and (not item.batch or not item.batch.is_active):
+                batch_id = None
+
+            if (
+                item.product
+                and item.product.is_active
+                and purchase.location
+                and purchase.location.is_active
+            ):
+                record_stock_movement(
+                    business_id=purchase.business_id,
+                    location_id=purchase.location_id,
+                    product_id=item.product_id,
+                    quantity=item.quantity,
+                    movement_type=StockMovementType.ADJUSTMENT_OUT,
+                    source_type="PURCHASE_ITEM_DELETE",
+                    source_id=purchase.id,
+                    user=user,
+                    batch_id=batch_id,
+                    reason=f"Reversal due to item deletion on Purchase {purchase.purchase_number}",
+                )
             PurchaseItemRepository.delete(item)
             PurchaseService.recalculate_totals(purchase)
