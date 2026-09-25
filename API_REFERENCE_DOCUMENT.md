@@ -22,8 +22,8 @@ Default pagination is 10 items with `page_size` up to 100 for DRF paginated View
 | POST | `/api/auth/refresh/` | Cookie | Reads `refresh_token` cookie; rotates tokens and sets new HttpOnly cookies |
 | POST | `/api/auth/logout/` | Cookie | Reads `refresh_token` cookie, blacklists it, and clears auth cookies; 200 on success |
 | GET | `/api/auth/csrf/` | Public | Sets `csrftoken` cookie for client-side CSRF handling |
-| GET | `/api/auth/me/` (or `/profile/`) | Cookie | Return `{success, message, data: {user, business}}` for current user + active business |
-| PATCH | `/api/auth/me/` (or `/profile/`) | Cookie | Update allowed user fields (`name`, `email`, `phone`); blocks role/status/security fields |
+| GET | `/api/auth/me/` | Cookie | Return `{success, message, data: {user, business}}` for current user + active business |
+| PATCH | `/api/auth/me/` | Cookie | Update allowed user fields (`name`, `email`, `phone`); blocks role/status/security fields |
 | POST | `/api/auth/change-password/` | Cookie | Change password; verifies current password, hashes new password, and rotates JWT cookies |
 | GET | `/api/schema/` | Project route | OpenAPI schema |
 | GET | `/api/docs/` | Project route | Swagger UI |
