@@ -321,12 +321,10 @@ class BusinessLogoAPIView(APIView):
 
         logo_file = serializer.validated_data["logo"]
 
-        # If previous logo exists, delete file
-        if business.logo and hasattr(business.logo, "path"):
+        # If previous logo exists, delete file from storage
+        if business.logo:
             try:
-                import os
-                if os.path.isfile(business.logo.path):
-                    os.remove(business.logo.path)
+                business.logo.delete(save=False)
             except Exception:
                 pass
 
@@ -367,11 +365,9 @@ class BusinessLogoAPIView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        if business.logo and hasattr(business.logo, "path"):
+        if business.logo:
             try:
-                import os
-                if os.path.isfile(business.logo.path):
-                    os.remove(business.logo.path)
+                business.logo.delete(save=False)
             except Exception:
                 pass
 
