@@ -118,6 +118,7 @@ MIDDLEWARE = [
 
 import sys
 import urllib.parse
+import cloudinary
 
 cloudinary_raw_url = config("CLOUDINARY_URL", default="")
 if cloudinary_raw_url:
@@ -135,19 +136,17 @@ else:
     CLD_API_KEY = config("CLOUDINARY_API_KEY", default=config("API_KEY", default=""))
     CLD_API_SECRET = config("CLOUDINARY_API_SECRET", default=config("CLOUDINARY_SECRET", default=config("API_SECRET", default="")))
 
-USE_CLOUDINARY = bool(
-    CLD_CLOUD_NAME
-    and CLD_API_KEY
-    and "test" not in sys.argv
-)
+if CLD_CLOUD_NAME and CLD_API_KEY and CLD_API_SECRET:
+    cloudinary.config(
+        cloud_name=CLD_CLOUD_NAME,
+        api_key=CLD_API_KEY,
+        api_secret=CLD_API_SECRET,
+        secure=True,
+    )
 
 STORAGES = {
     "default": {
-        "BACKEND": (
-            "cloudinary_storage.storage.MediaCloudinaryStorage"
-            if USE_CLOUDINARY
-            else "django.core.files.storage.FileSystemStorage"
-        ),
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
     },
     "staticfiles": {
         "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",

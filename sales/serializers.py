@@ -123,10 +123,10 @@ class InvoiceSerializer(serializers.ModelSerializer):
             return None
         if obj.logo_source == "CUSTOM" and obj.custom_logo:
             return obj.custom_logo.url
+        if obj.business and obj.business.logo_url:
+            return obj.business.logo_url
         if obj.business and obj.business.logo:
             return obj.business.logo.url
-        if obj.business:
-            return obj.business.logo_url
         return None
 
     def validate_custom_logo(self, value):

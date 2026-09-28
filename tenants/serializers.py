@@ -41,9 +41,11 @@ class BusinessSerializer(serializers.ModelSerializer):
         ]
 
     def get_logo_url(self, obj):
+        if obj.logo_url:
+            return obj.logo_url
         if obj.logo and hasattr(obj.logo, "url"):
             return obj.logo.url
-        return obj.logo_url
+        return None
 
     def validate_logo(self, value):
         if value:
@@ -91,9 +93,11 @@ class BusinessProfileSerializer(serializers.ModelSerializer):
         ]
 
     def get_logo_url(self, obj):
+        if obj.logo_url:
+            return obj.logo_url
         if obj.logo and hasattr(obj.logo, "url"):
             return obj.logo.url
-        return obj.logo_url
+        return None
 
     def validate_logo(self, value):
         if value:

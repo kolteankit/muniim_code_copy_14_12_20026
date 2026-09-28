@@ -1,3 +1,5 @@
+import logging
+import cloudinary.uploader
 from django.db import transaction
 from rest_framework import generics, viewsets, status
 from rest_framework.views import APIView
@@ -16,6 +18,8 @@ from .serializers import (
     LocationSerializer,
 )
 from .permissions import IsBusinessOwner
+
+logger = logging.getLogger(__name__)
 
 
 @extend_schema(tags=["Tenants / Businesses"])
@@ -321,23 +325,46 @@ class BusinessLogoAPIView(APIView):
 
         logo_file = serializer.validated_data["logo"]
 
-        # If previous logo exists, delete file from storage
+        try:
+            # Direct upload to Cloudinary with predictable public ID
+            upload_result = cloudinary.uploader.upload(
+                logo_file,
+                folder=f"businesses/{business.id}",
+                public_id="logo",
+                overwrite=True,
+                resource_type="image",
+            )
+            secure_url = upload_result.get("secure_url") or upload_result.get("url")
+            if not secure_url:
+                raise ValueError("Cloudinary upload did not return a secure URL.")
+        except Exception as e:
+            logger.exception("Failed to upload business logo to Cloudinary for business %s: %s", business.id, e)
+            return Response(
+                {
+                    "success": False,
+                    "message": "Failed to upload business logo.",
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+        # Legacy local logo cleanup if exists
         if business.logo:
             try:
                 business.logo.delete(save=False)
             except Exception:
                 pass
 
-        business.logo = logo_file
-        business.save(update_fields=["logo", "updated_at"])
+        # Update database with Cloudinary secure URL and clear ImageField
+        business.logo = None
+        business.logo_url = secure_url
+        business.save(update_fields=["logo", "logo_url", "updated_at"])
 
-        logo_url = business.logo.url if business.logo else business.logo_url
         return Response(
             {
                 "success": True,
                 "message": "Business logo uploaded successfully",
                 "data": {
-                    "logo_url": logo_url,
+                    "logo_url": secure_url,
                 },
             },
             status=status.HTTP_200_OK,
@@ -365,6 +392,16 @@ class BusinessLogoAPIView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
+        # Destroy asset from Cloudinary
+        try:
+            cloudinary.uploader.destroy(
+                f"businesses/{business.id}/logo",
+                resource_type="image",
+            )
+        except Exception as e:
+            logger.warning("Cloudinary destroy failed or asset not found for business %s: %s", business.id, e)
+
+        # Legacy local logo cleanup if exists
         if business.logo:
             try:
                 business.logo.delete(save=False)
