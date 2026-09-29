@@ -523,4 +523,91 @@ class SalesMultiTenantTests(TestCase):
         self.assertEqual(res_pdf["Content-Type"], "application/pdf")
         self.assertTrue(len(res_pdf.getvalue()) > 100)
 
+    def test_business_cloudinary_logo_is_rendered_without_stretching(self):
+        import io
+        from unittest.mock import patch
+
+        from PIL import Image
+        from django.test import override_settings
+        from reportlab.lib.utils import ImageReader
+        from sales.services import _fit_logo_dimensions
+
+        logo_buffer = io.BytesIO()
+        Image.new("RGB", (500, 200), color="green").save(logo_buffer, format="PNG")
+        logo_content = logo_buffer.getvalue()
+        logo_url = (
+            "https://res.cloudinary.com/x4tkba5n/image/upload/v1790582119/"
+            "businesses/9a4336cf-64f9-472d-8296-220bd100e521/logo.png"
+        )
+        self.biz.logo_url = logo_url
+        self.biz.save(update_fields=["logo_url"])
+
+        res_inv = self.client.post(
+            "/api/invoices/",
+            {
+                "location": str(self.location.id),
+                "customer": str(self.customer.id),
+                "invoice_date": "2026-09-24",
+            },
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_inv.status_code, status.HTTP_201_CREATED)
+
+        with override_settings(CLD_CLOUD_NAME="x4tkba5n"), patch("sales.services.requests.get") as mock_get:
+            mock_response = mock_get.return_value
+            mock_response.status_code = 200
+            mock_response.iter_content.return_value = [logo_content]
+
+            res_pdf = self.client.get(
+                f"/api/invoices/{res_inv.data['id']}/pdf/",
+                HTTP_ACCEPT="application/pdf",
+                HTTP_X_BUSINESS_ID=str(self.biz.id),
+            )
+
+        self.assertEqual(res_pdf.status_code, status.HTTP_200_OK)
+        pdf_content = res_pdf.getvalue()
+        self.assertTrue(pdf_content.startswith(b"%PDF-"))
+        self.assertIn(b"%%EOF", pdf_content[-20:])
+        self.assertIn(b"/Subtype /Image", pdf_content)
+        mock_get.assert_called_once_with(logo_url, timeout=10, allow_redirects=False, stream=True)
+
+        fitted_width, fitted_height = _fit_logo_dimensions(ImageReader(io.BytesIO(logo_content)), 90, 55)
+        self.assertAlmostEqual(fitted_width / fitted_height, 2.5)
+
+    def test_invoice_pdf_survives_cloudinary_logo_fetch_failure(self):
+        from unittest.mock import patch
+
+        from django.test import override_settings
+
+        self.biz.logo_url = (
+            "https://res.cloudinary.com/x4tkba5n/image/upload/v1790582119/"
+            "businesses/9a4336cf-64f9-472d-8296-220bd100e521/logo.png"
+        )
+        self.biz.save(update_fields=["logo_url"])
+
+        res_inv = self.client.post(
+            "/api/invoices/",
+            {
+                "location": str(self.location.id),
+                "customer": str(self.customer.id),
+                "invoice_date": "2026-09-24",
+            },
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_inv.status_code, status.HTTP_201_CREATED)
+
+        with override_settings(CLD_CLOUD_NAME="x4tkba5n"), patch(
+            "sales.services.requests.get", side_effect=OSError("Cloudinary unavailable")
+        ):
+            res_pdf = self.client.get(
+                f"/api/invoices/{res_inv.data['id']}/pdf/",
+                HTTP_ACCEPT="application/pdf",
+                HTTP_X_BUSINESS_ID=str(self.biz.id),
+            )
+
+        self.assertEqual(res_pdf.status_code, status.HTTP_200_OK)
+        pdf_content = res_pdf.getvalue()
+        self.assertTrue(pdf_content.startswith(b"%PDF-"))
+        self.assertNotIn(b"/Subtype /Image", pdf_content)
+
 

@@ -1,4 +1,5 @@
 import uuid
+from unittest.mock import patch
 from django.test import TestCase, SimpleTestCase, RequestFactory
 from django.http import HttpResponse
 from rest_framework.test import APIClient
@@ -483,10 +484,19 @@ class TenantFoundationTests(TestCase):
         self.assertEqual(res_patch_owner.data["data"]["website"], "https://alpha.example.com")
         self.assertEqual(res_patch_owner.data["data"]["gstin"], "27AABCU9603R1ZM")
 
-    def test_upload_and_delete_business_logo(self):
+    @patch("cloudinary.uploader.destroy")
+    @patch("cloudinary.uploader.upload")
+    def test_upload_and_delete_business_logo(self, mock_upload, mock_destroy):
         import io
         from PIL import Image
         from django.core.files.uploadedfile import SimpleUploadedFile
+
+        mock_cloudinary_url = f"https://res.cloudinary.com/test_cloud/image/upload/v12345/businesses/{self.biz_a.id}/logo.png"
+        mock_upload.return_value = {
+            "secure_url": mock_cloudinary_url,
+            "public_id": f"businesses/{self.biz_a.id}/logo",
+        }
+        mock_destroy.return_value = {"result": "ok"}
 
         # Create dummy image in memory
         img_buffer = io.BytesIO()
@@ -514,21 +524,67 @@ class TenantFoundationTests(TestCase):
             HTTP_X_BUSINESS_ID=str(self.biz_a.id),
         )
         self.assertEqual(res_owner.status_code, status.HTTP_200_OK)
-        self.assertIn("logo_url", res_owner.data["data"])
-        self.assertTrue(len(res_owner.data["data"]["logo_url"]) > 0)
+        self.assertEqual(res_owner.data["data"]["logo_url"], mock_cloudinary_url)
+        mock_upload.assert_called_once()
+        self.assertEqual(mock_upload.call_args[1]["folder"], f"businesses/{self.biz_a.id}")
+        self.assertEqual(mock_upload.call_args[1]["public_id"], "logo")
+        self.assertTrue(mock_upload.call_args[1]["overwrite"])
 
         self.biz_a.refresh_from_db()
-        self.assertTrue(bool(self.biz_a.logo))
+        self.assertEqual(self.biz_a.logo_url, mock_cloudinary_url)
+        self.assertFalse(bool(self.biz_a.logo))  # Stored in Cloudinary, logo field is None
 
-        # 3. Owner removes logo
+        # 3. GET profile returns Cloudinary logo_url
+        res_profile = self.client_owner_a.get(
+            "/api/tenants/business-profile/",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(res_profile.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_profile.data["data"]["logo_url"], mock_cloudinary_url)
+
+        # 4. Owner removes logo
         res_del = self.client_owner_a.delete(
             "/api/tenants/business-profile/logo/",
             HTTP_X_BUSINESS_ID=str(self.biz_a.id),
         )
         self.assertEqual(res_del.status_code, status.HTTP_200_OK)
+        mock_destroy.assert_called_once_with(f"businesses/{self.biz_a.id}/logo", resource_type="image")
 
         self.biz_a.refresh_from_db()
+        self.assertIsNone(self.biz_a.logo_url)
         self.assertFalse(bool(self.biz_a.logo))
+
+    @patch("cloudinary.uploader.upload")
+    def test_cloudinary_upload_failure_preserves_existing_logo(self, mock_upload):
+        import io
+        from PIL import Image
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        initial_url = "https://res.cloudinary.com/test_cloud/image/upload/v111/businesses/initial.png"
+        self.biz_a.logo_url = initial_url
+        self.biz_a.save(update_fields=["logo_url"])
+
+        mock_upload.side_effect = Exception("Cloudinary connection failed")
+
+        img_buffer = io.BytesIO()
+        image = Image.new("RGB", (100, 100), color="blue")
+        image.save(img_buffer, format="PNG")
+        img_buffer.seek(0)
+        uploaded_file = SimpleUploadedFile("fail_logo.png", img_buffer.read(), content_type="image/png")
+
+        res = self.client_owner_a.post(
+            "/api/tenants/business-profile/logo/",
+            {"logo": uploaded_file},
+            format="multipart",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(res.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        self.assertFalse(res.data["success"])
+        self.assertIn("Failed to upload business logo", res.data["message"])
+
+        # Existing logo remains intact
+        self.biz_a.refresh_from_db()
+        self.assertEqual(self.biz_a.logo_url, initial_url)
 
 
 

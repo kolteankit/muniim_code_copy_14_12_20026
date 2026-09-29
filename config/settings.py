@@ -81,6 +81,8 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    "cloudinary_storage",
+    "cloudinary",
     'rest_framework_simplejwt.token_blacklist',
 
     "corsheaders",
@@ -113,6 +115,34 @@ MIDDLEWARE = [
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
+
+import sys
+import urllib.parse
+import cloudinary
+
+cloudinary_raw_url = config("CLOUDINARY_URL", default="")
+if cloudinary_raw_url:
+    try:
+        parsed_cld = urllib.parse.urlparse(cloudinary_raw_url)
+        CLD_CLOUD_NAME = config("CLOUDINARY_CLOUD_NAME", default=config("CLOUDINARY_NAME", default=config("CLOUD_NAME", default=parsed_cld.hostname or "")))
+        CLD_API_KEY = config("CLOUDINARY_API_KEY", default=config("API_KEY", default=parsed_cld.username or ""))
+        CLD_API_SECRET = config("CLOUDINARY_API_SECRET", default=config("CLOUDINARY_SECRET", default=config("API_SECRET", default=parsed_cld.password or "")))
+    except Exception:
+        CLD_CLOUD_NAME = config("CLOUDINARY_CLOUD_NAME", default=config("CLOUDINARY_NAME", default=config("CLOUD_NAME", default="")))
+        CLD_API_KEY = config("CLOUDINARY_API_KEY", default=config("API_KEY", default=""))
+        CLD_API_SECRET = config("CLOUDINARY_API_SECRET", default=config("CLOUDINARY_SECRET", default=config("API_SECRET", default="")))
+else:
+    CLD_CLOUD_NAME = config("CLOUDINARY_CLOUD_NAME", default=config("CLOUDINARY_NAME", default=config("CLOUD_NAME", default="")))
+    CLD_API_KEY = config("CLOUDINARY_API_KEY", default=config("API_KEY", default=""))
+    CLD_API_SECRET = config("CLOUDINARY_API_SECRET", default=config("CLOUDINARY_SECRET", default=config("API_SECRET", default="")))
+
+if CLD_CLOUD_NAME and CLD_API_KEY and CLD_API_SECRET:
+    cloudinary.config(
+        cloud_name=CLD_CLOUD_NAME,
+        api_key=CLD_API_KEY,
+        api_secret=CLD_API_SECRET,
+        secure=True,
+    )
 
 STORAGES = {
     "default": {
@@ -314,3 +344,9 @@ CORS_ALLOW_HEADERS = [
     "x-requested-with",
     "x-business-id",
 ]
+
+CLOUDINARY_STORAGE = {
+    "CLOUD_NAME": CLD_CLOUD_NAME,
+    "API_KEY": CLD_API_KEY,
+    "API_SECRET": CLD_API_SECRET,
+}

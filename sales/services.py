@@ -1,10 +1,67 @@
 from decimal import Decimal
 from io import BytesIO
+import logging
+import os
+from urllib.parse import urlsplit
+
+import requests
+from django.conf import settings
 from django.db import transaction
 from reportlab.pdfgen import canvas
+from reportlab.lib.utils import ImageReader
 from inventory.services import record_stock_movement
 from inventory.models import StockMovementType
 from .repositories import InvoiceRepository, InvoiceItemRepository
+
+logger = logging.getLogger(__name__)
+MAX_BUSINESS_LOGO_BYTES = 5 * 1024 * 1024
+
+
+def _load_business_logo(logo_url, business_id):
+    if not logo_url:
+        return None
+
+    cloud_name = getattr(settings, "CLD_CLOUD_NAME", "")
+    try:
+        parsed_url = urlsplit(logo_url)
+        expected_path = f"/{cloud_name}/image/upload/"
+        if (
+            not cloud_name
+            or parsed_url.scheme != "https"
+            or parsed_url.hostname != "res.cloudinary.com"
+            or parsed_url.port not in (None, 443)
+            or parsed_url.username
+            or parsed_url.password
+            or not parsed_url.path.startswith(expected_path)
+        ):
+            raise ValueError("Business logo URL is not from the configured Cloudinary account")
+
+        response = requests.get(logo_url, timeout=10, allow_redirects=False, stream=True)
+        try:
+            response.raise_for_status()
+            if not 200 <= response.status_code < 300:
+                raise ValueError("Cloudinary returned a non-success response")
+
+            image_data = bytearray()
+            for chunk in response.iter_content(chunk_size=64 * 1024):
+                if len(image_data) + len(chunk) > MAX_BUSINESS_LOGO_BYTES:
+                    raise ValueError("Business logo exceeds the maximum download size")
+                image_data.extend(chunk)
+
+            logo = ImageReader(BytesIO(image_data))
+            logo.getSize()
+            return logo
+        finally:
+            response.close()
+    except Exception:
+        logger.exception("Failed to load business logo for business %s", business_id)
+        return None
+
+
+def _fit_logo_dimensions(image, max_width, max_height):
+    image_width, image_height = image.getSize()
+    scale = min(max_width / image_width, max_height / image_height)
+    return image_width * scale, image_height * scale
 
 
 class InvoiceService:
@@ -103,26 +160,46 @@ class InvoiceService:
         footer_msg = settings_obj.footer_message if settings_obj and settings_obj.footer_message else "Thank you for your business."
         terms = settings_obj.terms_and_conditions if settings_obj and settings_obj.terms_and_conditions else None
 
-        # Resolve active logo path
+        # Resolve the selected logo from the invoice's business.
         logo_path = None
+        logo_image = None
         if invoice.logo_source == "CUSTOM" and invoice.custom_logo:
             if hasattr(invoice.custom_logo, "path") and os.path.isfile(invoice.custom_logo.path):
                 logo_path = invoice.custom_logo.path
-        elif invoice.logo_source != "NONE" and show_logo and business and business.logo:
-            if hasattr(business.logo, "path") and os.path.isfile(business.logo.path):
-                logo_path = business.logo.path
+        elif invoice.logo_source != "NONE" and show_logo and business:
+            if business.logo:
+                try:
+                    if hasattr(business.logo, "path") and os.path.isfile(business.logo.path):
+                        logo_path = business.logo.path
+                except (NotImplementedError, OSError, ValueError):
+                    pass
+            if not logo_path and business.logo_url:
+                logo_image = _load_business_logo(business.logo_url, business.id)
 
-        # Logo Dimensions
+        if logo_path:
+            try:
+                logo_image = ImageReader(logo_path)
+                logo_image.getSize()
+            except Exception:
+                logger.exception("Failed to read invoice logo for business %s", business.id if business else None)
+                logo_image = None
+
         logo_dims = {"SMALL": (60, 40), "MEDIUM": (90, 55), "LARGE": (130, 75)}
         img_w, img_h = logo_dims.get(logo_size, (90, 55))
+        if logo_image:
+            try:
+                logo_draw_w, logo_draw_h = _fit_logo_dimensions(logo_image, img_w, img_h)
+            except Exception:
+                logger.exception("Failed to size invoice logo for business %s", business.id if business else None)
+                logo_image = None
 
         y = 800
 
         # Draw Header & Logo
-        if logo_path:
+        if logo_image:
             try:
                 if logo_position == "LEFT":
-                    pdf.drawImage(logo_path, 50, y - img_h + 10, width=img_w, height=img_h, preserveAspectRatio=True, mask="auto")
+                    pdf.drawImage(logo_image, 50, y + 10 - logo_draw_h, width=logo_draw_w, height=logo_draw_h, mask="auto")
                     text_x = 50 + img_w + 15
                     curr_y = y
                     if show_biz_name and business:
@@ -152,7 +229,7 @@ class InvoiceService:
                     y = min(y - img_h - 10, curr_y - 10)
 
                 elif logo_position == "RIGHT":
-                    pdf.drawImage(logo_path, 545 - img_w, y - img_h + 10, width=img_w, height=img_h, preserveAspectRatio=True, mask="auto")
+                    pdf.drawImage(logo_image, 545 - img_w, y + 10 - logo_draw_h, width=logo_draw_w, height=logo_draw_h, mask="auto")
                     curr_y = y
                     if show_biz_name and business:
                         pdf.setFont("Helvetica-Bold", 14)
@@ -182,7 +259,8 @@ class InvoiceService:
 
                 else:  # CENTER
                     center_x = (595 - img_w) / 2
-                    pdf.drawImage(logo_path, center_x, y - img_h + 10, width=img_w, height=img_h, preserveAspectRatio=True, mask="auto")
+                    logo_x = center_x + (img_w - logo_draw_w) / 2
+                    pdf.drawImage(logo_image, logo_x, y + 10 - logo_draw_h, width=logo_draw_w, height=logo_draw_h, mask="auto")
                     y -= (img_h + 10)
                     if show_biz_name and business:
                         pdf.setFont("Helvetica-Bold", 14)

@@ -304,7 +304,7 @@ def get_user_profile_payload(user, business_id=None):
         if membership and membership.business and membership.business.is_active:
             biz = membership.business
             logo_val = getattr(biz, "logo", None)
-            logo_url = logo_val.url if logo_val and hasattr(logo_val, "url") else biz.logo_url
+            logo_url = biz.logo_url if biz.logo_url else (logo_val.url if logo_val and hasattr(logo_val, "url") else None)
             business_data = {
                 "id": str(biz.id),
                 "name": biz.name,
@@ -438,4 +438,4 @@ class ChangePasswordView(APIView):
             access_token=new_access,
             refresh_token=str(new_refresh),
         )
-        return response
+        return response
