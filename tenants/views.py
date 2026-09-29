@@ -44,20 +44,26 @@ class MyBusinessesView(generics.ListAPIView):
     retrieve=extend_schema(tags=["Tenants / Businesses"]),
     update=extend_schema(tags=["Tenants / Businesses"]),
     partial_update=extend_schema(tags=["Tenants / Businesses"]),
-    destroy=extend_schema(tags=["Tenants / Businesses"]),
+    destroy=extend_schema(
+        tags=["Tenants / Businesses"],
+        responses={
+            403: OpenApiResponse(description="Businesses cannot be deleted by users."),
+        },
+    ),
 )
 class BusinessViewSet(viewsets.ModelViewSet):
     """
-    Full CRUD ViewSet for Businesses.
+    CRUD ViewSet for Businesses (Deletion disabled).
     - list: businesses where user is an active member
     - create: creates business with user as owner, owner membership, and default location
     - retrieve: restricted to members of the business
-    - update/partial_update/destroy: restricted to owner of the business
+    - update/partial_update: restricted to owner of the business
+    - destroy: disallowed for all users
     """
     serializer_class = BusinessSerializer
 
     def get_permissions(self):
-        if self.action in ["update", "partial_update", "destroy"]:
+        if self.action in ["update", "partial_update"]:
             return [IsAuthenticated(), IsBusinessOwner()]
         return [IsAuthenticated()]
 
@@ -91,9 +97,14 @@ class BusinessViewSet(viewsets.ModelViewSet):
                 is_active=True,
             )
 
-    def perform_destroy(self, instance):
-        instance.is_active = False
-        instance.save(update_fields=["is_active"])
+    def destroy(self, request, *args, **kwargs):
+        return Response(
+            {
+                "success": False,
+                "message": "Businesses cannot be deleted by users. Please contact system support.",
+            },
+            status=status.HTTP_403_FORBIDDEN,
+        )
 
 
 @extend_schema_view(

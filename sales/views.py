@@ -284,22 +284,17 @@ class InvoiceDetailAPIView(APIView):
         tags=["Invoices"],
         operation_id="invoices_destroy",
         responses={
-            204: None,
-            400: OpenApiResponse(description="Validation error."),
-            404: OpenApiResponse(description="Invoice not found."),
+            403: OpenApiResponse(description="Invoices cannot be deleted once created."),
         },
     )
     def delete(self, request, pk):
-        invoice = InvoiceService.get_invoice(pk, business_id=request.business_id)
-        if not invoice:
-            return Response({"message": "Invoice not found."}, status=status.HTTP_404_NOT_FOUND)
-
-        try:
-            InvoiceService.delete_invoice(invoice, user=request.user)
-            return Response(status=status.HTTP_204_NO_CONTENT)
-        except (ValueError, DjangoValidationError) as e:
-            msg = e.messages[0] if hasattr(e, "messages") else str(e)
-            return Response({"error": msg}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(
+            {
+                "success": False,
+                "message": "Invoices cannot be deleted once created to preserve financial audit trail.",
+            },
+            status=status.HTTP_403_FORBIDDEN,
+        )
 
 
 # =========================

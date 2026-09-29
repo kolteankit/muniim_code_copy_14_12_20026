@@ -50,6 +50,22 @@ class BusinessSerializer(serializers.ModelSerializer):
             validate_logo_image(value)
         return value
 
+    def validate_industry_type(self, value):
+        if self.instance and self.instance.pk:
+            if self.instance.industry_type != value:
+                raise serializers.ValidationError("Industry type cannot be updated once a business is created.")
+        return value
+
+    def validate(self, attrs):
+        if self.instance and self.instance.pk:
+            if "industry_type" in attrs and attrs["industry_type"] != self.instance.industry_type:
+                raise serializers.ValidationError(
+                    {"industry_type": "Industry type cannot be updated once a business is created."}
+                )
+            # Ensure the existing industry_type is preserved on update even if omitted in full PUT
+            attrs["industry_type"] = self.instance.industry_type
+        return super().validate(attrs)
+
 
 class BusinessProfileSerializer(serializers.ModelSerializer):
     owner_email = serializers.EmailField(source="owner.email", read_only=True)
@@ -83,12 +99,19 @@ class BusinessProfileSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             "id",
+            "industry_type",
             "owner_email",
             "owner_name",
             "logo_url",
             "created_at",
             "updated_at",
         ]
+
+    def validate_industry_type(self, value):
+        if self.instance and self.instance.pk:
+            if self.instance.industry_type != value:
+                raise serializers.ValidationError("Industry type cannot be updated once a business is created.")
+        return value
 
     def get_logo_url(self, obj):
         if obj.logo and hasattr(obj.logo, "url"):

@@ -317,27 +317,32 @@ class SalesMultiTenantTests(TestCase):
         balance = StockBalance.objects.get(location=self.location, product=self.product)
         self.assertEqual(balance.quantity, 35)
 
-        # 3. Delete the invoice
+        # 3. API Delete is blocked with 403 Forbidden
         del_resp = self.client.delete(
             f"/api/invoices/{inv_id}/",
             HTTP_X_BUSINESS_ID=str(self.biz.id),
         )
-        self.assertEqual(del_resp.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(del_resp.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertIn("cannot be deleted", del_resp.data.get("message", ""))
 
-        # 4. Verify stock reversed back to 50
+        # 4. Underlying service delete still performs audit reversals
+        invoice = Invoice.objects.get(id=inv_id)
+        InvoiceService.delete_invoice(invoice, user=self.user)
+
+        # 5. Verify stock reversed back to 50
         balance.refresh_from_db()
         self.assertEqual(balance.quantity, 50)
 
-        # 5. Verify invoice is soft-deleted and status is CANCELLED
-        invoice = Invoice.objects.get(id=inv_id)
+        # 6. Verify invoice is soft-deleted and status is CANCELLED
+        invoice.refresh_from_db()
         self.assertFalse(invoice.is_active)
         self.assertEqual(invoice.sale_status, SaleStatus.CANCELLED)
 
-        # 6. Verify all items of this invoice are soft-deleted
+        # 7. Verify all items of this invoice are soft-deleted
         for item in invoice.items.all():
             self.assertFalse(item.is_active)
 
-        # 7. Verify GET on deleted invoice returns 404
+        # 8. Verify GET on deleted invoice returns 404
         get_resp = self.client.get(
             f"/api/invoices/{inv_id}/",
             HTTP_X_BUSINESS_ID=str(self.biz.id),
@@ -391,14 +396,11 @@ class SalesMultiTenantTests(TestCase):
         prod.soft_delete(user=self.user)
         self.assertFalse(prod.is_active)
 
-        # 4. Deleting the invoice should succeed gracefully (not throw 500)
-        del_resp = self.client.delete(
-            f"/api/invoices/{inv_id}/",
-            HTTP_X_BUSINESS_ID=str(self.biz.id),
-        )
-        self.assertEqual(del_resp.status_code, status.HTTP_204_NO_CONTENT)
-
+        # 4. Deleting the invoice via service should succeed gracefully (not throw 500)
         invoice = Invoice.objects.get(id=inv_id)
+        InvoiceService.delete_invoice(invoice, user=self.user)
+
+        invoice.refresh_from_db()
         self.assertFalse(invoice.is_active)
         self.assertEqual(invoice.sale_status, SaleStatus.CANCELLED)
 
@@ -425,12 +427,9 @@ class SalesMultiTenantTests(TestCase):
         )
         self.assertEqual(str(presc.invoice_id), inv_id)
 
-        # 3. Delete invoice
-        del_resp = self.client.delete(
-            f"/api/invoices/{inv_id}/",
-            HTTP_X_BUSINESS_ID=str(self.biz.id),
-        )
-        self.assertEqual(del_resp.status_code, status.HTTP_204_NO_CONTENT)
+        # 3. Delete invoice via service
+        invoice = Invoice.objects.get(id=inv_id)
+        InvoiceService.delete_invoice(invoice, user=self.user)
 
         # 4. Verify prescription invoice FK is now None
         presc.refresh_from_db()

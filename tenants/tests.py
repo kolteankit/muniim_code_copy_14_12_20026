@@ -179,11 +179,66 @@ class TenantFoundationTests(TestCase):
         res_del_staff = self.client_staff_a.delete(f"/api/tenants/businesses/{self.biz_a.id}/")
         self.assertEqual(res_del_staff.status_code, status.HTTP_403_FORBIDDEN)
 
-        # Owner A soft deletes Biz A -> 204 No Content
+        # Owner A also cannot delete Biz A -> 403 Forbidden
         res_del_owner = self.client_owner_a.delete(f"/api/tenants/businesses/{self.biz_a.id}/")
-        self.assertEqual(res_del_owner.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(res_del_owner.status_code, status.HTTP_403_FORBIDDEN)
         self.biz_a.refresh_from_db()
-        self.assertFalse(self.biz_a.is_active)
+        self.assertTrue(self.biz_a.is_active)
+
+    def test_industry_type_cannot_be_updated_via_put_or_patch(self):
+        # 1. Owner attempts to PATCH industry_type -> 400 Bad Request
+        res_patch_fail = self.client_owner_a.patch(
+            f"/api/tenants/businesses/{self.biz_a.id}/",
+            {"industry_type": IndustryType.PHARMACY},
+        )
+        self.assertEqual(res_patch_fail.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("industry_type", res_patch_fail.data.get("errors", res_patch_fail.data))
+        self.biz_a.refresh_from_db()
+        self.assertEqual(self.biz_a.industry_type, IndustryType.GENERAL_RETAIL)
+
+        # 2. Owner PATCHes other fields (name, phone, city) -> 200 OK
+        res_patch_ok = self.client_owner_a.patch(
+            f"/api/tenants/businesses/{self.biz_a.id}/",
+            {"name": "Updated Retail Name", "phone": "9998887776", "city": "Jaipur"},
+        )
+        self.assertEqual(res_patch_ok.status_code, status.HTTP_200_OK)
+        self.biz_a.refresh_from_db()
+        self.assertEqual(self.biz_a.name, "Updated Retail Name")
+        self.assertEqual(self.biz_a.phone, "9998887776")
+        self.assertEqual(self.biz_a.city, "Jaipur")
+        self.assertEqual(self.biz_a.industry_type, IndustryType.GENERAL_RETAIL)
+
+        # 3. Owner attempts to PUT with a different industry_type -> 400 Bad Request
+        res_put_fail = self.client_owner_a.put(
+            f"/api/tenants/businesses/{self.biz_a.id}/",
+            {
+                "name": "Changed Again",
+                "industry_type": IndustryType.APPAREL,
+                "phone": "9998887776",
+                "city": "Jaipur",
+            },
+        )
+        self.assertEqual(res_put_fail.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("industry_type", res_put_fail.data.get("errors", res_put_fail.data))
+        self.biz_a.refresh_from_db()
+        self.assertEqual(self.biz_a.industry_type, IndustryType.GENERAL_RETAIL)
+
+        # 4. Owner PUTs with matching industry_type and updated fields -> 200 OK
+        res_put_ok = self.client_owner_a.put(
+            f"/api/tenants/businesses/{self.biz_a.id}/",
+            {
+                "name": "Final Retail Store",
+                "industry_type": IndustryType.GENERAL_RETAIL,
+                "phone": "1112223334",
+                "city": "Mumbai",
+            },
+        )
+        self.assertEqual(res_put_ok.status_code, status.HTTP_200_OK)
+        self.biz_a.refresh_from_db()
+        self.assertEqual(self.biz_a.name, "Final Retail Store")
+        self.assertEqual(self.biz_a.phone, "1112223334")
+        self.assertEqual(self.biz_a.city, "Mumbai")
+        self.assertEqual(self.biz_a.industry_type, IndustryType.GENERAL_RETAIL)
 
     # =========================================================================
     # 2. BUSINESS MEMBER TESTS
