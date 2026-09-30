@@ -120,21 +120,64 @@ import sys
 import urllib.parse
 import cloudinary
 
+def _clean_cld_value(val: str) -> str:
+    if not val:
+        return ""
+    val = str(val).strip()
+    if val.startswith("<") and val.endswith(">"):
+        val = val[1:-1].strip()
+    return val
+
 cloudinary_raw_url = config("CLOUDINARY_URL", default="")
+parsed_hostname = ""
+parsed_username = ""
+parsed_password = ""
+
 if cloudinary_raw_url:
     try:
-        parsed_cld = urllib.parse.urlparse(cloudinary_raw_url)
-        CLD_CLOUD_NAME = config("CLOUDINARY_CLOUD_NAME", default=config("CLOUDINARY_NAME", default=config("CLOUD_NAME", default=parsed_cld.hostname or "")))
-        CLD_API_KEY = config("CLOUDINARY_API_KEY", default=config("API_KEY", default=parsed_cld.username or ""))
-        CLD_API_SECRET = config("CLOUDINARY_API_SECRET", default=config("CLOUDINARY_SECRET", default=config("API_SECRET", default=parsed_cld.password or "")))
+        cleaned_url = cloudinary_raw_url.replace("<", "").replace(">", "")
+        parsed_cld = urllib.parse.urlparse(cleaned_url)
+        parsed_hostname = parsed_cld.hostname or ""
+        parsed_username = parsed_cld.username or ""
+        parsed_password = parsed_cld.password or ""
     except Exception:
-        CLD_CLOUD_NAME = config("CLOUDINARY_CLOUD_NAME", default=config("CLOUDINARY_NAME", default=config("CLOUD_NAME", default="")))
-        CLD_API_KEY = config("CLOUDINARY_API_KEY", default=config("API_KEY", default=""))
-        CLD_API_SECRET = config("CLOUDINARY_API_SECRET", default=config("CLOUDINARY_SECRET", default=config("API_SECRET", default="")))
-else:
-    CLD_CLOUD_NAME = config("CLOUDINARY_CLOUD_NAME", default=config("CLOUDINARY_NAME", default=config("CLOUD_NAME", default="")))
-    CLD_API_KEY = config("CLOUDINARY_API_KEY", default=config("API_KEY", default=""))
-    CLD_API_SECRET = config("CLOUDINARY_API_SECRET", default=config("CLOUDINARY_SECRET", default=config("API_SECRET", default="")))
+        pass
+
+CLD_CLOUD_NAME = _clean_cld_value(
+    config(
+        "CLOUDINARY_CLOUD_NAME",
+        default=config(
+            "CLD_CLOUD_NAME",
+            default=config(
+                "CLOUDINARY_NAME",
+                default=config("CLOUD_NAME", default=parsed_hostname),
+            ),
+        ),
+    )
+)
+
+CLD_API_KEY = _clean_cld_value(
+    config(
+        "CLOUDINARY_API_KEY",
+        default=config(
+            "CLD_API_KEY",
+            default=config("API_KEY", default=parsed_username),
+        ),
+    )
+)
+
+CLD_API_SECRET = _clean_cld_value(
+    config(
+        "CLOUDINARY_API_SECRET",
+        default=config(
+            "CLD_API_SECRET",
+            default=config(
+                "CLOUDINARY_SECRET",
+                default=config("API_SECRET", default=parsed_password),
+            ),
+        ),
+    )
+)
 
 if CLD_CLOUD_NAME and CLD_API_KEY and CLD_API_SECRET:
     cloudinary.config(
