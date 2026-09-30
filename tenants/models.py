@@ -75,6 +75,11 @@ def business_logo_upload_path(instance, filename):
     return f"businesses/{instance.id}/logo.{ext}"
 
 
+def business_qr_upload_path(instance, filename):
+    ext = filename.split('.')[-1]
+    return f"businesses/{instance.id}/qr.{ext}"
+
+
 class Business(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     owner = models.ForeignKey(
@@ -100,6 +105,8 @@ class Business(models.Model):
     gstin = models.CharField(max_length=20, blank=True, null=True)
     logo = models.ImageField(upload_to=business_logo_upload_path, blank=True, null=True)
     logo_url = models.URLField(blank=True, null=True)
+    qr_code = models.ImageField(upload_to=business_qr_upload_path, blank=True, null=True)
+    qr_code_url = models.URLField(blank=True, null=True)
     currency = models.CharField(max_length=10, default="INR")
     timezone = models.CharField(max_length=50, default="Asia/Kolkata")
     is_active = models.BooleanField(default=True)
@@ -124,6 +131,8 @@ class Business(models.Model):
         if not self.features:
             self.features = DEFAULT_FEATURES.get(self.industry_type, {}).copy()
         super().save(*args, **kwargs)
+        if not self.is_active and self.pk:
+            self.locations.filter(is_active=True).update(is_active=False)
 
     def __str__(self):
         return self.name

@@ -7,23 +7,25 @@ from urllib.parse import urlsplit
 import requests
 from django.conf import settings
 from django.db import transaction
+from django.core.exceptions import ValidationError as DjangoValidationError
 from reportlab.pdfgen import canvas
 from reportlab.lib.utils import ImageReader
+from catalog.models import Product
+from inventory.models import Batch, StockMovementType
 from inventory.services import record_stock_movement
-from inventory.models import StockMovementType
 from .repositories import InvoiceRepository, InvoiceItemRepository
 
 logger = logging.getLogger(__name__)
 MAX_BUSINESS_LOGO_BYTES = 5 * 1024 * 1024
 
 
-def _load_business_logo(logo_url, business_id):
-    if not logo_url:
+def _load_remote_image(image_url, business_id, image_type="logo"):
+    if not image_url:
         return None
 
     cloud_name = getattr(settings, "CLD_CLOUD_NAME", "")
     try:
-        parsed_url = urlsplit(logo_url)
+        parsed_url = urlsplit(image_url)
         expected_path = f"/{cloud_name}/image/upload/"
         if (
             not cloud_name
@@ -34,9 +36,9 @@ def _load_business_logo(logo_url, business_id):
             or parsed_url.password
             or not parsed_url.path.startswith(expected_path)
         ):
-            raise ValueError("Business logo URL is not from the configured Cloudinary account")
+            raise ValueError(f"Business {image_type} URL is not from the configured Cloudinary account")
 
-        response = requests.get(logo_url, timeout=10, allow_redirects=False, stream=True)
+        response = requests.get(image_url, timeout=10, allow_redirects=False, stream=True)
         try:
             response.raise_for_status()
             if not 200 <= response.status_code < 300:
@@ -45,17 +47,25 @@ def _load_business_logo(logo_url, business_id):
             image_data = bytearray()
             for chunk in response.iter_content(chunk_size=64 * 1024):
                 if len(image_data) + len(chunk) > MAX_BUSINESS_LOGO_BYTES:
-                    raise ValueError("Business logo exceeds the maximum download size")
+                    raise ValueError(f"Business {image_type} exceeds the maximum download size")
                 image_data.extend(chunk)
 
-            logo = ImageReader(BytesIO(image_data))
-            logo.getSize()
-            return logo
+            img = ImageReader(BytesIO(image_data))
+            img.getSize()
+            return img
         finally:
             response.close()
     except Exception:
-        logger.exception("Failed to load business logo for business %s", business_id)
+        logger.exception("Failed to load business %s for business %s", image_type, business_id)
         return None
+
+
+def _load_business_logo(logo_url, business_id):
+    return _load_remote_image(logo_url, business_id, image_type="logo")
+
+
+def _load_business_qr(qr_url, business_id):
+    return _load_remote_image(qr_url, business_id, image_type="QR code")
 
 
 def _fit_logo_dimensions(image, max_width, max_height):
@@ -75,7 +85,35 @@ class InvoiceService:
 
     @staticmethod
     def create_invoice(data, business_id, user=None):
-        return InvoiceRepository.create(data, business_id, user)
+        items_data = data.pop("items", None)
+        with transaction.atomic():
+            invoice = InvoiceRepository.create(data, business_id, user)
+            if items_data:
+                for item_dict in items_data:
+                    product_id = item_dict.get("product")
+                    product = Product.objects.filter(id=product_id, business_id=business_id, is_active=True).first()
+                    if not product:
+                        raise DjangoValidationError(f"Product '{product_id}' does not exist or does not belong to this business.")
+
+                    batch_id = item_dict.get("batch")
+                    batch = None
+                    if batch_id:
+                        batch = Batch.objects.filter(id=batch_id, business_id=business_id, is_active=True).first()
+                        if not batch:
+                            raise DjangoValidationError(f"Batch '{batch_id}' does not exist or does not belong to this business.")
+
+                    item_payload = {
+                        "invoice": invoice,
+                        "product": product,
+                        "batch": batch,
+                        "quantity": item_dict["quantity"],
+                        "unit_price": item_dict["unit_price"],
+                        "discount_amount": item_dict.get("discount_amount", Decimal("0.00")),
+                        "tax_amount": item_dict.get("tax_amount", Decimal("0.00")),
+                    }
+                    InvoiceItemService.create_invoice_item(item_payload, business_id=business_id, user=user)
+
+            return invoice
 
     @staticmethod
     def update_invoice(invoice, data, user=None):
@@ -183,6 +221,27 @@ class InvoiceService:
             except Exception:
                 logger.exception("Failed to read invoice logo for business %s", business.id if business else None)
                 logo_image = None
+
+        # Resolve business QR code if available
+        qr_path = None
+        qr_image = None
+        if business:
+            if business.qr_code:
+                try:
+                    if hasattr(business.qr_code, "path") and os.path.isfile(business.qr_code.path):
+                        qr_path = business.qr_code.path
+                except (NotImplementedError, OSError, ValueError):
+                    pass
+            if not qr_path and business.qr_code_url:
+                qr_image = _load_business_qr(business.qr_code_url, business.id)
+
+        if qr_path:
+            try:
+                qr_image = ImageReader(qr_path)
+                qr_image.getSize()
+            except Exception:
+                logger.exception("Failed to read invoice QR code for business %s", business.id if business else None)
+                qr_image = None
 
         logo_dims = {"SMALL": (60, 40), "MEDIUM": (90, 55), "LARGE": (130, 75)}
         img_w, img_h = logo_dims.get(logo_size, (90, 55))
@@ -365,13 +424,46 @@ class InvoiceService:
                 pdf.showPage()
                 y = 800
 
-        # Totals Section
+        # Ensure there is enough vertical room for Totals + QR + Footer on this page
+        if y < 190:
+            pdf.showPage()
+            y = 800
+
+        # Totals & QR Section
         y -= 10
+        totals_start_y = y
         pdf.setLineWidth(0.5)
         pdf.setStrokeColorRGB(0.8, 0.8, 0.8)
         pdf.line(300, y, 545, y)
         y -= 16
 
+        # Draw QR code on left side if present
+        qr_bottom_y = totals_start_y
+        if qr_image:
+            try:
+                qr_size = 70
+                qr_x = 55
+                qr_y = totals_start_y - qr_size - 12
+                qr_bottom_y = qr_y
+
+                # Background frame for clean display
+                pdf.setLineWidth(0.5)
+                pdf.setStrokeColorRGB(0.85, 0.85, 0.85)
+                pdf.setFillColorRGB(0.98, 0.98, 0.98)
+                pdf.roundRect(qr_x - 5, qr_y - 5, qr_size + 10, qr_size + 24, 4, fill=True, stroke=True)
+
+                # Header caption
+                pdf.setFillColorRGB(0.2, 0.2, 0.2)
+                pdf.setFont("Helvetica-Bold", 8)
+                pdf.drawString(qr_x, qr_y + qr_size + 6, "Scan to Pay / Verify")
+
+                # QR image
+                pdf.drawImage(qr_image, qr_x, qr_y, width=qr_size, height=qr_size, mask="auto")
+            except Exception:
+                logger.exception("Failed to draw QR image on invoice %s", invoice.id)
+
+        # Draw Totals on right side
+        pdf.setFillColorRGB(0, 0, 0)
         pdf.setFont("Helvetica", 9)
         pdf.drawString(370, y, "Subtotal:")
         pdf.drawRightString(545, y, f"{invoice.subtotal:.2f}")
@@ -391,14 +483,33 @@ class InvoiceService:
         y -= 25
 
         # Footer Message & Terms
-        if footer_msg:
-            pdf.setFont("Helvetica-Oblique", 9)
-            pdf.drawCentredString(297, 70, footer_msg)
-
         if terms:
             pdf.setFont("Helvetica", 7)
+            pdf.setFillColorRGB(0.35, 0.35, 0.35)
             terms_text = f"Terms & Conditions: {terms}"[:120]
-            pdf.drawCentredString(297, 55, terms_text)
+            pdf.drawCentredString(297, 82, terms_text)
+
+        if footer_msg:
+            pdf.setFont("Helvetica-Oblique", 8)
+            pdf.setFillColorRGB(0.3, 0.3, 0.3)
+            pdf.drawCentredString(297, 70, footer_msg)
+
+        # Muniim Footer & Branding
+        pdf.setLineWidth(0.4)
+        pdf.setStrokeColorRGB(0.85, 0.85, 0.85)
+        pdf.line(160, 56, 435, 56)
+
+        pdf.setFont("Helvetica-Bold", 10)
+        pdf.setFillColorRGB(0.12, 0.12, 0.12)
+        pdf.drawCentredString(297, 43, "THANK YOU")
+
+        pdf.setFont("Helvetica", 8)
+        pdf.setFillColorRGB(0.35, 0.35, 0.35)
+        pdf.drawCentredString(297, 31, "for visiting the muniim website www.muniim.com")
+
+        pdf.setFont("Helvetica", 7.5)
+        pdf.setFillColorRGB(0.45, 0.45, 0.45)
+        pdf.drawCentredString(297, 20, "This invoice is generated by Muniim - www.muniim.com")
 
         pdf.showPage()
         pdf.save()

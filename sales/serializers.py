@@ -1,3 +1,4 @@
+from decimal import Decimal
 from rest_framework import serializers
 from drf_spectacular.utils import extend_schema_field
 from tenants.serializers import validate_logo_image
@@ -87,10 +88,19 @@ class InvoiceItemSerializer(serializers.ModelSerializer):
         return extra_kwargs
 
 
+class InvoiceItemInputSerializer(serializers.Serializer):
+    product = serializers.UUIDField(help_text="Product UUID")
+    quantity = serializers.IntegerField(min_value=1, help_text="Quantity to purchase (must be > 0)")
+    unit_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.00"), help_text="Selling price per unit")
+    discount_amount = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, default=Decimal("0.00"), min_value=Decimal("0.00"))
+    tax_amount = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, default=Decimal("0.00"), min_value=Decimal("0.00"))
+    batch = serializers.UUIDField(required=False, allow_null=True, default=None, help_text="Optional batch UUID for batch-tracked items")
+
+
 class InvoiceSerializer(serializers.ModelSerializer):
     customer_name = serializers.CharField(source="customer.name", read_only=True)
     location_name = serializers.CharField(source="location.name", read_only=True)
-    items = serializers.SerializerMethodField()
+    items = InvoiceItemInputSerializer(many=True, required=False)
     effective_logo_url = serializers.SerializerMethodField()
 
     class Meta:
@@ -111,13 +121,16 @@ class InvoiceSerializer(serializers.ModelSerializer):
             "is_active",
         ]
 
-    @extend_schema_field(InvoiceItemSerializer(many=True))
-    def get_items(self, obj):
-        if hasattr(obj, "items"):
-            items = [item for item in obj.items.all() if item.is_active]
-            return InvoiceItemSerializer(items, many=True, context=self.context).data
-        return []
+    def to_representation(self, instance):
+        ret = super().to_representation(instance)
+        if hasattr(instance, "items"):
+            active_items = [item for item in instance.items.all() if item.is_active]
+            ret["items"] = InvoiceItemSerializer(active_items, many=True, context=self.context).data
+        else:
+            ret["items"] = []
+        return ret
 
+    @extend_schema_field(serializers.URLField(allow_null=True))
     def get_effective_logo_url(self, obj):
         if obj.logo_source == "NONE":
             return None

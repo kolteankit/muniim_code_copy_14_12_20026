@@ -610,4 +610,191 @@ class SalesMultiTenantTests(TestCase):
         self.assertTrue(pdf_content.startswith(b"%PDF-"))
         self.assertNotIn(b"/Subtype /Image", pdf_content)
 
+    def test_business_cloudinary_qr_code_is_rendered_in_invoice_pdf(self):
+        import io
+        from unittest.mock import patch
+        from PIL import Image
+        from django.test import override_settings
+
+        qr_buffer = io.BytesIO()
+        Image.new("RGB", (200, 200), color="black").save(qr_buffer, format="PNG")
+        qr_content = qr_buffer.getvalue()
+        qr_url = (
+            "https://res.cloudinary.com/x4tkba5n/image/upload/v1790582119/"
+            "businesses/9a4336cf-64f9-472d-8296-220bd100e521/qr_code.png"
+        )
+        self.biz.qr_code_url = qr_url
+        self.biz.save(update_fields=["qr_code_url"])
+
+        res_inv = self.client.post(
+            "/api/invoices/",
+            {
+                "location": str(self.location.id),
+                "customer": str(self.customer.id),
+                "invoice_date": "2026-09-24",
+            },
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_inv.status_code, status.HTTP_201_CREATED)
+
+        with override_settings(CLD_CLOUD_NAME="x4tkba5n"), patch("sales.services.requests.get") as mock_get:
+            mock_response = mock_get.return_value
+            mock_response.status_code = 200
+            mock_response.iter_content.return_value = [qr_content]
+
+            res_pdf = self.client.get(
+                f"/api/invoices/{res_inv.data['id']}/pdf/",
+                HTTP_ACCEPT="application/pdf",
+                HTTP_X_BUSINESS_ID=str(self.biz.id),
+            )
+
+        self.assertEqual(res_pdf.status_code, status.HTTP_200_OK)
+        pdf_content = res_pdf.getvalue()
+        self.assertTrue(pdf_content.startswith(b"%PDF-"))
+        self.assertIn(b"%%EOF", pdf_content[-20:])
+        self.assertIn(b"/Subtype /Image", pdf_content)
+        mock_get.assert_called_once_with(qr_url, timeout=10, allow_redirects=False, stream=True)
+
+    def test_invoice_pdf_survives_qr_code_fetch_failure(self):
+        from unittest.mock import patch
+        from django.test import override_settings
+
+        self.biz.qr_code_url = (
+            "https://res.cloudinary.com/x4tkba5n/image/upload/v1790582119/"
+            "businesses/9a4336cf-64f9-472d-8296-220bd100e521/qr_code.png"
+        )
+        self.biz.save(update_fields=["qr_code_url"])
+
+        res_inv = self.client.post(
+            "/api/invoices/",
+            {
+                "location": str(self.location.id),
+                "customer": str(self.customer.id),
+                "invoice_date": "2026-09-24",
+            },
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_inv.status_code, status.HTTP_201_CREATED)
+
+        with override_settings(CLD_CLOUD_NAME="x4tkba5n"), patch(
+            "sales.services.requests.get", side_effect=OSError("Cloudinary unavailable")
+        ):
+            res_pdf = self.client.get(
+                f"/api/invoices/{res_inv.data['id']}/pdf/",
+                HTTP_ACCEPT="application/pdf",
+                HTTP_X_BUSINESS_ID=str(self.biz.id),
+            )
+
+        self.assertEqual(res_pdf.status_code, status.HTTP_200_OK)
+        pdf_content = res_pdf.getvalue()
+        self.assertTrue(pdf_content.startswith(b"%PDF-"))
+        self.assertNotIn(b"/Subtype /Image", pdf_content)
+
+    def test_atomic_invoice_creation_with_nested_items_success(self):
+        # Create invoice with nested items in a single atomic request
+        res = self.client.post(
+            "/api/invoices/",
+            {
+                "location": str(self.location.id),
+                "customer": str(self.customer.id),
+                "invoice_date": "2026-09-30",
+                "items": [
+                    {
+                        "product": str(self.product.id),
+                        "quantity": 5,
+                        "unit_price": "700.00",
+                        "discount_amount": "50.00",
+                        "tax_amount": "20.00",
+                    }
+                ],
+            },
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res.data["total_amount"], "3470.00")
+        self.assertEqual(len(res.data["items"]), 1)
+        self.assertEqual(res.data["items"][0]["product_name"], "Laptop")
+
+        # Verify stock deducted (50 - 5 = 45)
+        balance = StockBalance.objects.get(business=self.biz, location=self.location, product=self.product)
+        self.assertEqual(balance.quantity, 45)
+
+    def test_atomic_invoice_creation_rollback_on_insufficient_stock_prevents_zero_invoice(self):
+        initial_invoice_count = Invoice.objects.filter(business=self.biz).count()
+
+        # Attempt to create invoice with quantity 999 (available is 50)
+        res = self.client.post(
+            "/api/invoices/",
+            {
+                "location": str(self.location.id),
+                "customer": str(self.customer.id),
+                "invoice_date": "2026-09-30",
+                "items": [
+                    {
+                        "product": str(self.product.id),
+                        "quantity": 999,
+                        "unit_price": "700.00",
+                    }
+                ],
+            },
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(res.data["success"])
+        self.assertIn("Insufficient stock", res.data["message"])
+
+        # Verify that NO empty invoice with 0.00 was created in the database
+        new_invoice_count = Invoice.objects.filter(business=self.biz).count()
+        self.assertEqual(new_invoice_count, initial_invoice_count)
+
+    def test_empty_invoice_deletion_allowed_but_populated_invoice_blocked(self):
+        # 1. Create an empty invoice (e.g. from an aborted flow)
+        res_empty = self.client.post(
+            "/api/invoices/",
+            {
+                "location": str(self.location.id),
+                "customer": str(self.customer.id),
+                "invoice_date": "2026-09-30",
+            },
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_empty.status_code, status.HTTP_201_CREATED)
+        empty_id = res_empty.data["id"]
+
+        # Deleting empty invoice succeeds with 200 OK
+        res_del_empty = self.client.delete(f"/api/invoices/{empty_id}/", HTTP_X_BUSINESS_ID=str(self.biz.id))
+        self.assertEqual(res_del_empty.status_code, status.HTTP_200_OK)
+        self.assertFalse(Invoice.objects.filter(id=empty_id, is_active=True).exists())
+
+        # 2. Create an invoice with items
+        res_inv = self.client.post(
+            "/api/invoices/",
+            {
+                "location": str(self.location.id),
+                "customer": str(self.customer.id),
+                "invoice_date": "2026-09-30",
+                "items": [
+                    {
+                        "product": str(self.product.id),
+                        "quantity": 2,
+                        "unit_price": "700.00",
+                    }
+                ],
+            },
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_inv.status_code, status.HTTP_201_CREATED)
+        inv_id = res_inv.data["id"]
+
+        # Deleting populated invoice is blocked with 403 Forbidden
+        res_del_inv = self.client.delete(f"/api/invoices/{inv_id}/", HTTP_X_BUSINESS_ID=str(self.biz.id))
+        self.assertEqual(res_del_inv.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertTrue(Invoice.objects.filter(id=inv_id, is_active=True).exists())
+
+
+
 

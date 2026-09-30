@@ -146,7 +146,7 @@ class InvoiceSettingsAPIView(APIView):
 
 class InvoiceListCreateAPIView(APIView):
     permission_classes = [IsAuthenticated, IsBusinessMember]
-    parser_classes = [MultiPartParser, FormParser, JSONParser]
+    parser_classes = [JSONParser, MultiPartParser, FormParser]
 
     @extend_schema(
         tags=["Invoices"],
@@ -190,7 +190,7 @@ class InvoiceListCreateAPIView(APIView):
     @extend_schema(
         tags=["Invoices"],
         operation_id="invoices_create",
-        request=InvoiceSerializer,
+        request={"application/json": InvoiceSerializer},
         responses={201: InvoiceSerializer},
     )
     def post(self, request):
@@ -207,13 +207,33 @@ class InvoiceListCreateAPIView(APIView):
                     status=status.HTTP_201_CREATED,
                 )
             except (ValueError, DjangoValidationError) as e:
-                msg = e.messages[0] if hasattr(e, "messages") else str(e)
-                return Response({"error": msg}, status=status.HTTP_400_BAD_REQUEST)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+                msg = e.messages[0] if hasattr(e, "messages") and e.messages else str(e)
+                if isinstance(msg, list) and len(msg) > 0:
+                    msg = msg[0]
+                elif isinstance(msg, str) and msg.startswith("['") and msg.endswith("']"):
+                    msg = msg[2:-2]
+                return Response(
+                    {
+                        "success": False,
+                        "message": str(msg),
+                        "error": str(msg),
+                        "detail": str(msg),
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        return Response(
+            {
+                "success": False,
+                "message": "Validation failed",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
 
 class InvoiceDetailAPIView(APIView):
     permission_classes = [IsAuthenticated, IsBusinessMember]
+    parser_classes = [JSONParser, MultiPartParser, FormParser]
 
     @extend_schema(
         tags=["Invoices"],
@@ -226,14 +246,14 @@ class InvoiceDetailAPIView(APIView):
     def get(self, request, pk):
         invoice = InvoiceService.get_invoice(pk, business_id=request.business_id)
         if not invoice:
-            return Response({"message": "Invoice not found."}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"success": False, "message": "Invoice not found."}, status=status.HTTP_404_NOT_FOUND)
         serializer = InvoiceSerializer(invoice, context={"request": request})
         return Response(serializer.data)
 
     @extend_schema(
         tags=["Invoices"],
         operation_id="invoices_update",
-        request=InvoiceSerializer,
+        request={"application/json": InvoiceSerializer},
         responses={
             200: InvoiceSerializer,
             400: OpenApiResponse(description="Validation error."),
@@ -243,7 +263,7 @@ class InvoiceDetailAPIView(APIView):
     def put(self, request, pk):
         invoice = InvoiceService.get_invoice(pk, business_id=request.business_id)
         if not invoice:
-            return Response({"message": "Invoice not found."}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"success": False, "message": "Invoice not found."}, status=status.HTTP_404_NOT_FOUND)
 
         serializer = InvoiceSerializer(invoice, data=request.data, context={"request": request})
         if serializer.is_valid():
@@ -251,14 +271,33 @@ class InvoiceDetailAPIView(APIView):
                 invoice = InvoiceService.update_invoice(invoice, serializer.validated_data, user=request.user)
                 return Response(InvoiceSerializer(invoice, context={"request": request}).data)
             except (ValueError, DjangoValidationError) as e:
-                msg = e.messages[0] if hasattr(e, "messages") else str(e)
-                return Response({"error": msg}, status=status.HTTP_400_BAD_REQUEST)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+                msg = e.messages[0] if hasattr(e, "messages") and e.messages else str(e)
+                if isinstance(msg, list) and len(msg) > 0:
+                    msg = msg[0]
+                elif isinstance(msg, str) and msg.startswith("['") and msg.endswith("']"):
+                    msg = msg[2:-2]
+                return Response(
+                    {
+                        "success": False,
+                        "message": str(msg),
+                        "error": str(msg),
+                        "detail": str(msg),
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        return Response(
+            {
+                "success": False,
+                "message": "Validation failed",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     @extend_schema(
         tags=["Invoices"],
         operation_id="invoices_partial_update",
-        request=InvoiceSerializer,
+        request={"application/json": InvoiceSerializer},
         responses={
             200: InvoiceSerializer,
             400: OpenApiResponse(description="Validation error."),
@@ -268,7 +307,7 @@ class InvoiceDetailAPIView(APIView):
     def patch(self, request, pk):
         invoice = InvoiceService.get_invoice(pk, business_id=request.business_id)
         if not invoice:
-            return Response({"message": "Invoice not found."}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"success": False, "message": "Invoice not found."}, status=status.HTTP_404_NOT_FOUND)
 
         serializer = InvoiceSerializer(invoice, data=request.data, partial=True, context={"request": request})
         if serializer.is_valid():
@@ -276,24 +315,63 @@ class InvoiceDetailAPIView(APIView):
                 invoice = InvoiceService.update_invoice(invoice, serializer.validated_data, user=request.user)
                 return Response(InvoiceSerializer(invoice, context={"request": request}).data)
             except (ValueError, DjangoValidationError) as e:
-                msg = e.messages[0] if hasattr(e, "messages") else str(e)
-                return Response({"error": msg}, status=status.HTTP_400_BAD_REQUEST)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+                msg = e.messages[0] if hasattr(e, "messages") and e.messages else str(e)
+                if isinstance(msg, list) and len(msg) > 0:
+                    msg = msg[0]
+                elif isinstance(msg, str) and msg.startswith("['") and msg.endswith("']"):
+                    msg = msg[2:-2]
+                return Response(
+                    {
+                        "success": False,
+                        "message": str(msg),
+                        "error": str(msg),
+                        "detail": str(msg),
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        return Response(
+            {
+                "success": False,
+                "message": "Validation failed",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     @extend_schema(
         tags=["Invoices"],
         operation_id="invoices_destroy",
         responses={
-            403: OpenApiResponse(description="Invoices cannot be deleted once created."),
+            200: OpenApiResponse(description="Empty invoice deleted successfully."),
+            403: OpenApiResponse(description="Invoices with line items cannot be deleted."),
+            404: OpenApiResponse(description="Invoice not found."),
         },
     )
     def delete(self, request, pk):
+        invoice = InvoiceService.get_invoice(pk, business_id=request.business_id)
+        if not invoice:
+            return Response(
+                {"success": False, "message": "Invoice not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        active_items_count = invoice.items.filter(is_active=True).count()
+        if active_items_count > 0:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Invoices cannot be deleted once created to preserve financial audit trail.",
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        InvoiceService.delete_invoice(invoice, user=request.user)
         return Response(
             {
-                "success": False,
-                "message": "Invoices cannot be deleted once created to preserve financial audit trail.",
+                "success": True,
+                "message": "Empty invoice removed successfully.",
             },
-            status=status.HTTP_403_FORBIDDEN,
+            status=status.HTTP_200_OK,
         )
 
 
@@ -386,10 +464,29 @@ class InvoiceItemListCreateAPIView(APIView):
                     status=status.HTTP_201_CREATED,
                 )
             except (ValueError, DjangoValidationError) as e:
-                msg = e.messages[0] if hasattr(e, "messages") else str(e)
-                return Response({"error": msg}, status=status.HTTP_400_BAD_REQUEST)
+                msg = e.messages[0] if hasattr(e, "messages") and e.messages else str(e)
+                if isinstance(msg, list) and len(msg) > 0:
+                    msg = msg[0]
+                elif isinstance(msg, str) and msg.startswith("['") and msg.endswith("']"):
+                    msg = msg[2:-2]
+                return Response(
+                    {
+                        "success": False,
+                        "message": str(msg),
+                        "error": str(msg),
+                        "detail": str(msg),
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        return Response(
+            {
+                "success": False,
+                "message": "Validation failed",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
 
 class InvoiceItemDetailAPIView(APIView):

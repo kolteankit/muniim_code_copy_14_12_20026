@@ -305,6 +305,8 @@ def get_user_profile_payload(user, business_id=None):
             biz = membership.business
             logo_val = getattr(biz, "logo", None)
             logo_url = biz.logo_url if biz.logo_url else (logo_val.url if logo_val and hasattr(logo_val, "url") else None)
+            qr_val = getattr(biz, "qr_code", None)
+            qr_code_url = biz.qr_code_url if biz.qr_code_url else (qr_val.url if qr_val and hasattr(qr_val, "url") else None)
             business_data = {
                 "id": str(biz.id),
                 "name": biz.name,
@@ -316,6 +318,7 @@ def get_user_profile_payload(user, business_id=None):
                 "city": biz.city,
                 "state": biz.state,
                 "logo_url": logo_url,
+                "qr_code_url": qr_code_url,
             }
 
     return {

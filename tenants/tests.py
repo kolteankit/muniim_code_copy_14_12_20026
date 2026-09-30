@@ -241,6 +241,76 @@ class TenantFoundationTests(TestCase):
         self.assertEqual(self.biz_a.city, "Mumbai")
         self.assertEqual(self.biz_a.industry_type, IndustryType.GENERAL_RETAIL)
 
+    def test_create_business_without_logo_and_qr_succeeds(self):
+        res = self.client_owner_a.post(
+            "/api/tenants/businesses/",
+            {
+                "name": "Text Only Business",
+                "industry_type": IndustryType.PHARMACY,
+                "phone": "9876543210",
+                "city": "Delhi",
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertIsNone(res.data["logo_url"])
+        self.assertIsNone(res.data["qr_code_url"])
+
+    @patch("cloudinary.uploader.upload")
+    def test_create_business_with_optional_logo_and_qr_uploads_to_cloudinary(self, mock_upload):
+        import io
+        from PIL import Image
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        def side_effect_upload(file_obj, **kwargs):
+            public_id = kwargs.get("public_id", "asset")
+            return {
+                "secure_url": f"https://res.cloudinary.com/test_cloud/image/upload/v123/{public_id}.png",
+                "public_id": public_id,
+            }
+
+        mock_upload.side_effect = side_effect_upload
+
+        # Dummy images
+        buf_logo = io.BytesIO()
+        Image.new("RGB", (100, 100), color="blue").save(buf_logo, format="PNG")
+        buf_logo.seek(0)
+        file_logo = SimpleUploadedFile("logo.png", buf_logo.read(), content_type="image/png")
+
+        buf_qr = io.BytesIO()
+        Image.new("RGB", (100, 100), color="black").save(buf_qr, format="PNG")
+        buf_qr.seek(0)
+        file_qr = SimpleUploadedFile("qr.png", buf_qr.read(), content_type="image/png")
+
+        res = self.client_owner_a.post(
+            "/api/tenants/businesses/",
+            {
+                "name": "Branded Store",
+                "industry_type": IndustryType.GENERAL_RETAIL,
+                "logo": file_logo,
+                "qr_code": file_qr,
+            },
+            format="multipart",
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res.data["logo_url"], "https://res.cloudinary.com/test_cloud/image/upload/v123/logo.png")
+        self.assertEqual(res.data["qr_code_url"], "https://res.cloudinary.com/test_cloud/image/upload/v123/qr_code.png")
+        self.assertEqual(mock_upload.call_count, 2)
+
+    def test_business_deletion_and_deactivation_cascades_to_locations(self):
+        # 1. Verify locations exist for biz_a
+        self.assertGreater(self.biz_a.locations.count(), 0)
+
+        # 2. Soft-deactivating business deactivates all connected locations
+        self.biz_a.is_active = False
+        self.biz_a.save()
+        self.assertEqual(self.biz_a.locations.filter(is_active=True).count(), 0)
+
+        # 3. Hard-deleting business cascades and completely removes all connected locations
+        biz_id = self.biz_a.id
+        self.biz_a.delete()
+        self.assertEqual(Location.objects.filter(business_id=biz_id).count(), 0)
+
     # =========================================================================
     # 2. BUSINESS MEMBER TESTS
     # =========================================================================
@@ -586,6 +656,115 @@ class TenantFoundationTests(TestCase):
         self.biz_a.refresh_from_db()
         self.assertEqual(self.biz_a.logo_url, initial_url)
 
+    @patch("cloudinary.uploader.destroy")
+    @patch("cloudinary.uploader.upload")
+    def test_upload_and_delete_business_qr_code(self, mock_upload, mock_destroy):
+        import io
+        from PIL import Image
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        mock_cloudinary_url = f"https://res.cloudinary.com/test_cloud/image/upload/v12345/businesses/{self.biz_a.id}/qr_code.png"
+        mock_upload.return_value = {
+            "secure_url": mock_cloudinary_url,
+            "public_id": f"businesses/{self.biz_a.id}/qr_code",
+        }
+        mock_destroy.return_value = {"result": "ok"}
+
+        # Create dummy QR image in memory
+        img_buffer = io.BytesIO()
+        image = Image.new("RGB", (150, 150), color="black")
+        image.save(img_buffer, format="PNG")
+        img_buffer.seek(0)
+        uploaded_file = SimpleUploadedFile("test_qr.png", img_buffer.read(), content_type="image/png")
+
+        # 1. Staff cannot upload QR code
+        res_staff = self.client_staff_a.post(
+            "/api/tenants/business-profile/qr-code/",
+            {"qr_code": uploaded_file},
+            format="multipart",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(res_staff.status_code, status.HTTP_403_FORBIDDEN)
+
+        # 2. Owner uploads QR code
+        img_buffer.seek(0)
+        uploaded_file2 = SimpleUploadedFile("test_qr2.png", img_buffer.read(), content_type="image/png")
+        res_owner = self.client_owner_a.post(
+            "/api/tenants/business-profile/qr-code/",
+            {"qr_code": uploaded_file2},
+            format="multipart",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(res_owner.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_owner.data["data"]["qr_code_url"], mock_cloudinary_url)
+        mock_upload.assert_called_once()
+        self.assertEqual(mock_upload.call_args[1]["folder"], f"businesses/{self.biz_a.id}")
+        self.assertEqual(mock_upload.call_args[1]["public_id"], "qr_code")
+        self.assertTrue(mock_upload.call_args[1]["overwrite"])
+
+        self.biz_a.refresh_from_db()
+        self.assertEqual(self.biz_a.qr_code_url, mock_cloudinary_url)
+        self.assertFalse(bool(self.biz_a.qr_code))
+
+        # 3. GET profile returns Cloudinary qr_code_url
+        res_profile = self.client_owner_a.get(
+            "/api/tenants/business-profile/",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(res_profile.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_profile.data["data"]["qr_code_url"], mock_cloudinary_url)
+
+        # 4. GET /api/auth/me/ returns qr_code_url in active business context
+        res_me = self.client_owner_a.get(
+            "/api/auth/me/",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(res_me.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_me.data["data"]["business"]["qr_code_url"], mock_cloudinary_url)
+
+        # 5. Owner removes QR code
+        res_del = self.client_owner_a.delete(
+            "/api/tenants/business-profile/qr-code/",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(res_del.status_code, status.HTTP_200_OK)
+        mock_destroy.assert_called_once_with(f"businesses/{self.biz_a.id}/qr_code", resource_type="image")
+
+        self.biz_a.refresh_from_db()
+        self.assertIsNone(self.biz_a.qr_code_url)
+        self.assertFalse(bool(self.biz_a.qr_code))
+
+    @patch("cloudinary.uploader.upload")
+    def test_cloudinary_upload_failure_preserves_existing_qr_code(self, mock_upload):
+        import io
+        from PIL import Image
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        initial_url = "https://res.cloudinary.com/test_cloud/image/upload/v111/businesses/initial_qr.png"
+        self.biz_a.qr_code_url = initial_url
+        self.biz_a.save(update_fields=["qr_code_url"])
+
+        mock_upload.side_effect = Exception("Cloudinary connection failed")
+
+        img_buffer = io.BytesIO()
+        image = Image.new("RGB", (100, 100), color="blue")
+        image.save(img_buffer, format="PNG")
+        img_buffer.seek(0)
+        uploaded_file = SimpleUploadedFile("fail_qr.png", img_buffer.read(), content_type="image/png")
+
+        res = self.client_owner_a.post(
+            "/api/tenants/business-profile/qr-code/",
+            {"qr_code": uploaded_file},
+            format="multipart",
+            HTTP_X_BUSINESS_ID=str(self.biz_a.id),
+        )
+        self.assertEqual(res.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        self.assertFalse(res.data["success"])
+        self.assertIn("Failed to upload business QR code", res.data["message"])
+
+        # Existing QR remains intact
+        self.biz_a.refresh_from_db()
+        self.assertEqual(self.biz_a.qr_code_url, initial_url)
 
 
 class CurrentBusinessResolverUnitTests(SimpleTestCase):

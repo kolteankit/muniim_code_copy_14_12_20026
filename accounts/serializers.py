@@ -71,6 +71,7 @@ class ProfileBusinessContextSerializer(serializers.Serializer):
     city = serializers.CharField(allow_null=True, required=False)
     state = serializers.CharField(allow_null=True, required=False)
     logo_url = serializers.CharField(allow_null=True, required=False)
+    qr_code_url = serializers.CharField(allow_null=True, required=False)
 
 
 class ProfileDataSerializer(serializers.Serializer):

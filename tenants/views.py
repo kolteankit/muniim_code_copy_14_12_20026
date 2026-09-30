@@ -6,7 +6,7 @@ from rest_framework.views import APIView
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from drf_spectacular.utils import extend_schema, extend_schema_view, OpenApiResponse
+from drf_spectacular.utils import extend_schema, extend_schema_view, OpenApiResponse, OpenApiExample
 
 from core.permissions import IsBusinessMember
 from .models import Business, BusinessMember, Location, MemberRole, LocationType
@@ -14,6 +14,7 @@ from .serializers import (
     BusinessSerializer,
     BusinessProfileSerializer,
     BusinessLogoUploadSerializer,
+    BusinessQRUploadSerializer,
     BusinessMemberSerializer,
     LocationSerializer,
 )
@@ -44,10 +45,43 @@ class MyBusinessesView(generics.ListAPIView):
 
 @extend_schema_view(
     list=extend_schema(tags=["Tenants / Businesses"]),
-    create=extend_schema(tags=["Tenants / Businesses"]),
+    create=extend_schema(
+        tags=["Tenants / Businesses"],
+        request={"application/json": BusinessSerializer},
+        examples=[
+            OpenApiExample(
+                "Create Business JSON",
+                value={
+                    "name": "Kirana store",
+                    "industry_type": "GENERAL_RETAIL",
+                    "features": "",
+                    "phone": "",
+                    "email": "",
+                    "website": "",
+                    "address_line1": "",
+                    "address_line2": "",
+                    "city": "",
+                    "state": "",
+                    "pincode": "",
+                    "gstin": "",
+                    "logo": "null",
+                    "qr_code": "null",
+                    "currency": "Rupees",
+                    "timezone": "India Standard Time",
+                },
+                request_only=True,
+            )
+        ],
+    ),
     retrieve=extend_schema(tags=["Tenants / Businesses"]),
-    update=extend_schema(tags=["Tenants / Businesses"]),
-    partial_update=extend_schema(tags=["Tenants / Businesses"]),
+    update=extend_schema(
+        tags=["Tenants / Businesses"],
+        request={"application/json": BusinessSerializer},
+    ),
+    partial_update=extend_schema(
+        tags=["Tenants / Businesses"],
+        request={"application/json": BusinessSerializer},
+    ),
     destroy=extend_schema(
         tags=["Tenants / Businesses"],
         responses={
@@ -65,6 +99,7 @@ class BusinessViewSet(viewsets.ModelViewSet):
     - destroy: disallowed for all users
     """
     serializer_class = BusinessSerializer
+    parser_classes = [JSONParser, MultiPartParser, FormParser]
 
     def get_permissions(self):
         if self.action in ["update", "partial_update"]:
@@ -199,9 +234,13 @@ class BusinessProfileAPIView(APIView):
     - GET: Retrieve company profile, contact details, address, and logo URL. (Members can view)
     - PATCH: Update company profile information. (Owner only)
     """
+    serializer_class = BusinessProfileSerializer
     permission_classes = [IsAuthenticated, IsBusinessMember]
-    parser_classes = [MultiPartParser, FormParser, JSONParser]
+    parser_classes = [JSONParser, MultiPartParser, FormParser]
 
+    @extend_schema(
+        responses={200: BusinessProfileSerializer},
+    )
     def get(self, request):
         business_id = getattr(request, "business_id", None)
         business = Business.objects.filter(id=business_id, is_active=True).first()
@@ -222,7 +261,30 @@ class BusinessProfileAPIView(APIView):
         )
 
     @extend_schema(
-        request=BusinessProfileSerializer,
+        request={"application/json": BusinessProfileSerializer},
+        examples=[
+            OpenApiExample(
+                "Update Business Profile JSON",
+                value={
+                    "name": "Kirana store",
+                    "features": "",
+                    "phone": "",
+                    "email": "",
+                    "website": "",
+                    "address_line1": "",
+                    "address_line2": "",
+                    "city": "",
+                    "state": "",
+                    "pincode": "",
+                    "gstin": "",
+                    "logo": "null",
+                    "qr_code": "null",
+                    "currency": "Rupees",
+                    "timezone": "India Standard Time",
+                },
+                request_only=True,
+            )
+        ],
         responses={
             200: BusinessProfileSerializer,
             400: OpenApiResponse(description="Validation error."),
@@ -430,4 +492,162 @@ class BusinessLogoAPIView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+@extend_schema(tags=["Tenants / Business Profile"])
+class BusinessQRAPIView(APIView):
+    """
+    Dedicated QR code upload & delete API for the active business (request.business_id).
+    - POST: Upload / replace QR code (multipart/form-data with 'qr_code' file).
+    - DELETE: Remove existing business QR code.
+    """
+    permission_classes = [IsAuthenticated, IsBusinessMember]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def _check_owner_permission(self, request, business):
+        return (
+            business.owner == request.user
+            or BusinessMember.objects.filter(
+                business=business,
+                user=request.user,
+                role=MemberRole.OWNER,
+                is_active=True,
+            ).exists()
+        )
+
+    @extend_schema(
+        request={
+            "multipart/form-data": {
+                "type": "object",
+                "properties": {
+                    "qr_code": {
+                        "type": "string",
+                        "format": "binary",
+                        "description": "Select store QR code image (PNG, JPG, WEBP)",
+                    }
+                },
+                "required": ["qr_code"],
+            }
+        },
+        responses={
+            200: OpenApiResponse(description="QR code uploaded successfully."),
+            400: OpenApiResponse(description="Invalid image file or format."),
+            403: OpenApiResponse(description="Only business owners can upload QR code."),
+            404: OpenApiResponse(description="Business not found."),
+        },
+    )
+    def post(self, request):
+        business_id = getattr(request, "business_id", None)
+        business = Business.objects.filter(id=business_id, is_active=True).first()
+        if not business:
+            return Response(
+                {"success": False, "message": "Business not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        if not self._check_owner_permission(request, business):
+            return Response(
+                {"success": False, "message": "Only the business owner can manage the business QR code."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        serializer = BusinessQRUploadSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        qr_file = serializer.validated_data["qr_code"]
+
+        try:
+            # Direct upload to Cloudinary with predictable public ID
+            upload_result = cloudinary.uploader.upload(
+                qr_file,
+                folder=f"businesses/{business.id}",
+                public_id="qr_code",
+                overwrite=True,
+                resource_type="image",
+            )
+            secure_url = upload_result.get("secure_url") or upload_result.get("url")
+            if not secure_url:
+                raise ValueError("Cloudinary upload did not return a secure URL.")
+        except Exception as e:
+            logger.exception("Failed to upload business QR code to Cloudinary for business %s: %s", business.id, e)
+            return Response(
+                {
+                    "success": False,
+                    "message": "Failed to upload business QR code.",
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+        # Legacy local QR cleanup if exists
+        if business.qr_code:
+            try:
+                business.qr_code.delete(save=False)
+            except Exception:
+                pass
+
+        # Update database with Cloudinary secure URL and clear ImageField
+        business.qr_code = None
+        business.qr_code_url = secure_url
+        business.save(update_fields=["qr_code", "qr_code_url", "updated_at"])
+
+        return Response(
+            {
+                "success": True,
+                "message": "Business QR code uploaded successfully",
+                "data": {
+                    "qr_code_url": secure_url,
+                },
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    @extend_schema(
+        responses={
+            200: OpenApiResponse(description="QR code removed successfully."),
+            403: OpenApiResponse(description="Only business owners can remove QR code."),
+            404: OpenApiResponse(description="Business not found."),
+        },
+    )
+    def delete(self, request):
+        business_id = getattr(request, "business_id", None)
+        business = Business.objects.filter(id=business_id, is_active=True).first()
+        if not business:
+            return Response(
+                {"success": False, "message": "Business not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        if not self._check_owner_permission(request, business):
+            return Response(
+                {"success": False, "message": "Only the business owner can manage the business QR code."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        # Destroy asset from Cloudinary
+        try:
+            cloudinary.uploader.destroy(
+                f"businesses/{business.id}/qr_code",
+                resource_type="image",
+            )
+        except Exception as e:
+            logger.warning("Cloudinary destroy failed or asset not found for business %s: %s", business.id, e)
+
+        if business.qr_code:
+            try:
+                business.qr_code.delete(save=False)
+            except Exception:
+                pass
+
+        business.qr_code = None
+        business.qr_code_url = None
+        business.save(update_fields=["qr_code", "qr_code_url", "updated_at"])
+
+        return Response(
+            {
+                "success": True,
+                "message": "Business QR code removed successfully.",
+            },
+            status=status.HTTP_200_OK,
+        )
+
 
