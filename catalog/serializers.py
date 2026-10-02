@@ -1,5 +1,6 @@
 from django.db import transaction
 from rest_framework import serializers
+from drf_spectacular.utils import extend_schema_field
 from .models import Category, Unit, Product, ProductTrackingType
 from .services import ProductService
 from tenants.models import Location
@@ -96,6 +97,7 @@ class ProductSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
 
+    @extend_schema_field(serializers.DictField(allow_null=True))
     def get_initial_stock_created(self, obj):
         return getattr(obj, "_initial_stock_created", None)
 

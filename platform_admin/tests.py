@@ -1,0 +1,444 @@
+import json
+import uuid
+from datetime import timedelta
+from django.test import TestCase
+from django.utils import timezone
+from rest_framework.test import APIClient
+from rest_framework import status
+
+from tenants.models import Business, BusinessMember, Location, IndustryType, MemberRole, LocationType, BusinessStatus
+from accounts.models import User
+from catalog.models import Product, Category, Unit
+from inventory.models import Batch
+from platform_admin.models import (
+    PlatformAdmin, PlatformRole, PlatformAuditLog, ApprovalRequest,
+    ApprovalStatus, Plan, Subscription, SubscriptionStatus,
+    PlatformIncident, IncidentStatus, PlatformAlert, AlertStatus,
+    DataExportRequest, ExportStatus, ExportType, RiskLevel
+)
+from platform_admin.tokens import generate_admin_tokens, ADMIN_ACCESS_COOKIE
+from platform_admin.services.mfa import MFAService
+
+
+class PlatformAdminIntegrationTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+
+        # Create Platform Owner
+        self.owner = PlatformAdmin(
+            email="owner@muniim.internal",
+            full_name="Platform Owner",
+            role=PlatformRole.PLATFORM_OWNER,
+            is_active=True,
+            mfa_enabled=False,
+            mfa_secret=MFAService.generate_secret()
+        )
+        self.owner.set_password("AdminSecurePassword123!")
+        self.owner.save()
+
+        # Create Security Admin
+        self.sec_admin = PlatformAdmin(
+            email="security@muniim.internal",
+            full_name="Security Admin",
+            role=PlatformRole.SECURITY_ADMIN,
+            is_active=True,
+            mfa_enabled=False,
+            mfa_secret=MFAService.generate_secret()
+        )
+        self.sec_admin.set_password("SecurityPass123!")
+        self.sec_admin.save()
+
+        # Create Business Owner & Store
+        self.biz_user = User.objects.create_user(
+            email="merchant@pharmacy.com",
+            name="Merchant Owner",
+            password="MerchantPass123!",
+            role="admin"
+        )
+
+        self.business = Business.objects.create(
+            name="Apollo Pharmacy Store",
+            owner=self.biz_user,
+            industry_type=IndustryType.PHARMACY,
+            features={"track_batches": True, "has_prescriptions": True},
+            city="Mumbai",
+            state="Maharashtra",
+            gstin="27ABCDE1234F1Z5"
+        )
+
+        self.location = Location.objects.create(
+            business=self.business,
+            name="Main Branch",
+            type=LocationType.STORE,
+            city="Mumbai",
+            is_default=True
+        )
+
+        self.member = BusinessMember.objects.create(
+            business=self.business,
+            user=self.biz_user,
+            role=MemberRole.OWNER,
+            is_active=True
+        )
+
+        # SaaS Plan
+        self.plan = Plan.objects.create(
+            code="pharmacy_pro",
+            name="Pharmacy Pro Plan",
+            price_amount=1999.00,
+            billing_interval="MONTHLY",
+            trial_days=14,
+            limits={"max_locations": 5, "max_users": 10},
+            entitlements={"track_batches": True}
+        )
+
+        self.subscription = Subscription.objects.create(
+            business=self.business,
+            plan=self.plan,
+            status=SubscriptionStatus.ACTIVE,
+            current_period_start=timezone.now(),
+            current_period_end=timezone.now() + timedelta(days=30)
+        )
+
+    def _auth_as_owner(self):
+        token, _ = generate_admin_tokens(self.owner)
+        self.client.cookies[ADMIN_ACCESS_COOKIE] = token
+        return token
+
+    def _auth_as_sec_admin(self):
+        token, _ = generate_admin_tokens(self.sec_admin)
+        self.client.cookies[ADMIN_ACCESS_COOKIE] = token
+        return token
+
+    # ============================================================
+    # 1. Auth & Session Security Tests
+    # ============================================================
+    def test_admin_login_success_and_cookie_set(self):
+        response = self.client.post("/api/platform-admin/auth/login/", {
+            "email": "owner@muniim.internal",
+            "password": "AdminSecurePassword123!"
+        })
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response.data["success"])
+        self.assertIn(ADMIN_ACCESS_COOKIE, response.cookies)
+        self.assertEqual(response.data["admin"]["email"], "owner@muniim.internal")
+
+    def test_admin_login_invalid_password_lockout(self):
+        for _ in range(4):
+            res = self.client.post("/api/platform-admin/auth/login/", {
+                "email": "owner@muniim.internal",
+                "password": "WrongPassword!"
+            })
+            self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        # 5th attempt locks account
+        res5 = self.client.post("/api/platform-admin/auth/login/", {
+            "email": "owner@muniim.internal",
+            "password": "WrongPassword!"
+        })
+        self.assertEqual(res5.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.owner.refresh_from_db()
+        self.assertTrue(self.owner.is_locked)
+
+    def test_admin_me_profile(self):
+        self._auth_as_owner()
+        response = self.client.get("/api/platform-admin/auth/me/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["admin"]["role"], "PLATFORM_OWNER")
+        self.assertIn("dashboard.read", response.data["admin"]["permissions"])
+
+    def test_admin_logout_clears_cookies(self):
+        self._auth_as_owner()
+        response = self.client.post("/api/platform-admin/auth/logout/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    # ============================================================
+    # 2. Command Center & Dashboard Tests
+    # ============================================================
+    def test_platform_overview_stats(self):
+        self._auth_as_owner()
+        response = self.client.get("/api/platform-admin/overview/stats/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["data"]["businesses"]["total"], 1)
+        self.assertEqual(response.data["data"]["businesses"]["active"], 1)
+
+    def test_industry_breakdown(self):
+        self._auth_as_owner()
+        response = self.client.get("/api/platform-admin/overview/industry-stats/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(any(i["industry_code"] == "PHARMACY" and i["business_count"] == 1 for i in response.data["data"]))
+
+    def test_live_activity_feed(self):
+        self._auth_as_owner()
+        response = self.client.get("/api/platform-admin/overview/activity-feed/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsInstance(response.data["data"], list)
+
+    # ============================================================
+    # 3. Business Lifecycle & Feature Flag Safety Tests
+    # ============================================================
+    def test_business_suspend_and_reactivate(self):
+        self._auth_as_owner()
+        # Suspend
+        res_suspend = self.client.post(f"/api/platform-admin/businesses/{self.business.id}/suspend/", {
+            "reason": "Suspected compliance violation"
+        })
+        self.assertEqual(res_suspend.status_code, status.HTTP_200_OK)
+        self.business.refresh_from_db()
+        self.assertEqual(self.business.status, BusinessStatus.SUSPENDED)
+        self.assertFalse(self.business.is_active)
+
+        # Reactivate
+        res_act = self.client.post(f"/api/platform-admin/businesses/{self.business.id}/activate/")
+        self.assertEqual(res_act.status_code, status.HTTP_200_OK)
+        self.business.refresh_from_db()
+        self.assertEqual(self.business.status, BusinessStatus.ACTIVE)
+        self.assertTrue(self.business.is_active)
+
+    def test_feature_flag_guard_blocks_disabling_batches_with_active_stock(self):
+        self._auth_as_owner()
+
+        category = Category.objects.create(
+            business=self.business,
+            name="Medicines"
+        )
+        unit = Unit.objects.create(
+            business=self.business,
+            name="Strips",
+            short_name="STRIP"
+        )
+
+        product = Product.objects.create(
+            business=self.business,
+            category=category,
+            unit=unit,
+            name="Paracetamol 500mg",
+            sku="PARA-500",
+            purchase_price=10.00,
+            selling_price=20.00
+        )
+
+        Batch.objects.create(
+            business=self.business,
+            product=product,
+            location=self.location,
+            batch_number="BATCH-001",
+            expiry_date=timezone.now().date() + timedelta(days=180),
+            purchase_price=10.00,
+            selling_price=20.00,
+            initial_quantity=100,
+            current_quantity=50,
+            is_active=True
+        )
+
+        # Attempt to disable track_batches
+        response = self.client.patch(f"/api/platform-admin/businesses/{self.business.id}/features/", {
+            "features": {"track_batches": False},
+            "reason": "Test disabling batches"
+        }, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_422_UNPROCESSABLE_ENTITY)
+        self.assertIn("Cannot disable batch tracking while active stock batches", response.data["message"])
+
+    def test_delete_request_queues_four_eyes_approval(self):
+        self._auth_as_owner()
+        response = self.client.post(f"/api/platform-admin/businesses/{self.business.id}/delete-request/", {
+            "reason": "Merchant requested account closure",
+            "typed_confirmation": self.business.name
+        })
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
+        self.assertIn("approval_request_id", response.data)
+        approval_id = response.data["approval_request_id"]
+
+        approval = ApprovalRequest.objects.get(id=approval_id)
+        self.assertEqual(approval.status, ApprovalStatus.PENDING)
+
+    # ============================================================
+    # 4. User Directory Tests
+    # ============================================================
+    def test_list_users_and_affiliations(self):
+        self._auth_as_owner()
+        res_users = self.client.get("/api/platform-admin/users/")
+        self.assertEqual(res_users.status_code, status.HTTP_200_OK)
+        self.assertGreaterEqual(res_users.data["meta"]["total_records"], 1)
+
+        res_memberships = self.client.get(f"/api/platform-admin/users/{self.biz_user.id}/memberships/")
+        self.assertEqual(res_memberships.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_memberships.data["data"][0]["business_name"], "Apollo Pharmacy Store")
+
+    def test_user_deactivate_and_reactivate(self):
+        self._auth_as_owner()
+        res_deact = self.client.post(f"/api/platform-admin/users/{self.biz_user.id}/deactivate/", {
+            "reason": "Terminated employee"
+        })
+        self.assertEqual(res_deact.status_code, status.HTTP_200_OK)
+        self.biz_user.refresh_from_db()
+        self.assertFalse(self.biz_user.is_active)
+
+        res_act = self.client.post(f"/api/platform-admin/users/{self.biz_user.id}/activate/")
+        self.assertEqual(res_act.status_code, status.HTTP_200_OK)
+        self.biz_user.refresh_from_db()
+        self.assertTrue(self.biz_user.is_active)
+
+    # ============================================================
+    # 5. RBAC & Platform Roles Tests
+    # ============================================================
+    def test_invite_platform_admin(self):
+        self._auth_as_owner()
+        response = self.client.post("/api/platform-admin/rbac/admins/invite/", {
+            "email": "ops@muniim.internal",
+            "full_name": "Operations Lead",
+            "role": "OPERATIONS_ADMIN",
+            "temporary_password": "TempPassword123!"
+        })
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(PlatformAdmin.objects.filter(email="ops@muniim.internal").exists())
+
+    # ============================================================
+    # 6. Immutable Audit Logs Tests
+    # ============================================================
+    def test_audit_logs_recorded_and_queryable(self):
+        self._auth_as_owner()
+        # Trigger an action
+        self.client.post(f"/api/platform-admin/businesses/{self.business.id}/suspend/", {
+            "reason": "Testing audit log capture"
+        })
+
+        response = self.client.get("/api/platform-admin/audit/logs/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(any(log["action"] == "business.suspend" for log in response.data["data"]))
+
+    # ============================================================
+    # 7. Four-Eyes Approvals (Dual Control) Tests
+    # ============================================================
+    def test_four_eyes_approval_blocks_self_approval(self):
+        self._auth_as_owner()
+        # Owner requests deletion
+        res_del = self.client.post(f"/api/platform-admin/businesses/{self.business.id}/delete-request/", {
+            "reason": "Self-approval test",
+            "typed_confirmation": self.business.name
+        })
+        approval_id = res_del.data["approval_request_id"]
+
+        # Owner tries to approve their own request -> Must be blocked!
+        res_approve = self.client.post(f"/api/platform-admin/approvals/{approval_id}/approve/")
+        self.assertEqual(res_approve.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertIn("Four-Eyes Violation", res_approve.data["message"])
+
+    def test_four_eyes_approval_succeeds_with_second_admin(self):
+        self._auth_as_owner()
+        res_del = self.client.post(f"/api/platform-admin/businesses/{self.business.id}/delete-request/", {
+            "reason": "Valid dual-control deletion",
+            "typed_confirmation": self.business.name
+        })
+        approval_id = res_del.data["approval_request_id"]
+
+        # Switch to Security Admin (Second person)
+        self._auth_as_sec_admin()
+        res_approve = self.client.post(f"/api/platform-admin/approvals/{approval_id}/approve/", {
+            "decision_note": "Verified tax audit completion; authorized for tombstone."
+        })
+        self.assertEqual(res_approve.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_approve.data["approval_status"], ApprovalStatus.EXECUTED)
+
+        # Confirm compliant tombstoning
+        self.business.refresh_from_db()
+        self.assertEqual(self.business.status, BusinessStatus.DELETED)
+        self.assertFalse(self.business.is_active)
+
+    # ============================================================
+    # 8. Operations, Health & Incidents Tests
+    # ============================================================
+    def test_subsystem_health_probe(self):
+        self._auth_as_owner()
+        response = self.client.get("/api/platform-admin/operations/health/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn("database", response.data["data"]["subsystems"])
+
+    def test_incident_lifecycle(self):
+        self._auth_as_owner()
+        res_create = self.client.post("/api/platform-admin/operations/incidents/create/", {
+            "title": "Payment Webhook Degradation",
+            "description": "Third-party payment responses timing out.",
+            "severity": "SEV2",
+            "affected_services": ["PAYMENT"]
+        })
+        self.assertEqual(res_create.status_code, status.HTTP_201_CREATED)
+        incident_id = res_create.data["incident"]["id"]
+
+        res_update = self.client.post(f"/api/platform-admin/operations/incidents/{incident_id}/update/", {
+            "message": "Failover to backup payment gateway completed.",
+            "status": "RESOLVED"
+        })
+        self.assertEqual(res_update.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_update.data["incident"]["status"], "RESOLVED")
+
+    # ============================================================
+    # 9. Alert Center Tests
+    # ============================================================
+    def test_alert_acknowledge_and_resolve(self):
+        self._auth_as_owner()
+        alert = PlatformAlert.objects.create(
+            severity="WARNING",
+            category="SECURITY",
+            title="Multiple failed login spikes",
+            message="15 failed attempts in 2 minutes from IP 192.168.1.100",
+            status=AlertStatus.OPEN
+        )
+
+        res_ack = self.client.post(f"/api/platform-admin/alerts/{alert.id}/acknowledge/")
+        self.assertEqual(res_ack.status_code, status.HTTP_200_OK)
+        alert.refresh_from_db()
+        self.assertEqual(alert.status, AlertStatus.ACKNOWLEDGED)
+
+        res_res = self.client.post(f"/api/platform-admin/alerts/{alert.id}/resolve/")
+        self.assertEqual(res_res.status_code, status.HTTP_200_OK)
+        alert.refresh_from_db()
+        self.assertEqual(alert.status, AlertStatus.RESOLVED)
+
+    # ============================================================
+    # 10. Data Export Center Tests
+    # ============================================================
+    def test_data_export_and_download(self):
+        self._auth_as_owner()
+        res_req = self.client.post("/api/platform-admin/exports/request/", {
+            "export_type": "BUSINESSES",
+            "purpose": "Monthly accounting summary",
+            "format": "CSV"
+        })
+        self.assertEqual(res_req.status_code, status.HTTP_201_CREATED)
+        export_id = res_req.data["data"]["id"]
+
+        res_down = self.client.get(f"/api/platform-admin/exports/{export_id}/download/")
+        self.assertEqual(res_down.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_down["Content-Type"], "text/csv")
+        self.assertIn("Apollo Pharmacy Store", res_down.content.decode())
+
+    # ============================================================
+    # 11. SaaS Plans & Subscriptions Tests
+    # ============================================================
+    def test_create_plan_and_extend_trial(self):
+        self._auth_as_owner()
+        res_plan = self.client.post("/api/platform-admin/plans/save/", {
+            "code": "enterprise_tier",
+            "name": "Enterprise Unlimited Tier",
+            "price_amount": 4999.00,
+            "billing_interval": "YEARLY",
+            "trial_days": 30,
+            "limits": {"max_locations": 50, "max_users": 100}
+        }, format="json")
+        self.assertEqual(res_plan.status_code, status.HTTP_201_CREATED)
+
+        res_extend = self.client.post(f"/api/platform-admin/subscriptions/{self.subscription.id}/extend-trial/", {
+            "additional_days": 15,
+            "reason": "Customer requested trial extension during onboarding"
+        })
+        self.assertEqual(res_extend.status_code, status.HTTP_200_OK)
+        self.subscription.refresh_from_db()
+        self.assertEqual(self.subscription.status, SubscriptionStatus.TRIAL)
+
+    def test_platform_usage_analytics(self):
+        self._auth_as_owner()
+        response = self.client.get("/api/platform-admin/analytics/usage/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["data"]["totals"]["businesses"], 1)

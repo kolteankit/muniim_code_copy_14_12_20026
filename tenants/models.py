@@ -70,6 +70,13 @@ class LocationType(models.TextChoices):
     WAREHOUSE = "WAREHOUSE", "Warehouse"
 
 
+class BusinessStatus(models.TextChoices):
+    ACTIVE = "ACTIVE", "Active"
+    SUSPENDED = "SUSPENDED", "Suspended"
+    ARCHIVED = "ARCHIVED", "Archived"
+    DELETED = "DELETED", "Deleted"
+
+
 def business_logo_upload_path(instance, filename):
     ext = filename.split('.')[-1]
     return f"businesses/{instance.id}/logo.{ext}"
@@ -109,7 +116,17 @@ class Business(models.Model):
     qr_code_url = models.URLField(blank=True, null=True)
     currency = models.CharField(max_length=10, default="INR")
     timezone = models.CharField(max_length=50, default="Asia/Kolkata")
+    status = models.CharField(
+        max_length=20,
+        choices=BusinessStatus.choices,
+        default=BusinessStatus.ACTIVE,
+        db_index=True
+    )
     is_active = models.BooleanField(default=True)
+    suspended_at = models.DateTimeField(null=True, blank=True)
+    suspension_reason = models.TextField(null=True, blank=True)
+    archived_at = models.DateTimeField(null=True, blank=True)
+    deleted_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

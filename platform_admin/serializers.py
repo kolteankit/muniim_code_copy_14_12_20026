@@ -1,0 +1,417 @@
+from rest_framework import serializers
+from drf_spectacular.utils import extend_schema_field, OpenApiTypes
+from tenants.models import Business, BusinessMember, Location, IndustryType
+from accounts.models import User
+from .models import (
+    PlatformAdmin, PlatformAdminSession, PlatformAuditLog,
+    ApprovalRequest, Plan, Subscription, PlatformIncident,
+    MaintenanceWindow, PlatformAlert, DataExportRequest,
+    PlatformRole, ROLE_PERMISSIONS_MAP, RiskLevel, BillingInterval
+)
+
+
+# ==========================================
+# 1. Auth & Session Serializers
+# ==========================================
+class AdminLoginSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+    password = serializers.CharField(write_only=True)
+
+
+class MFAVerifySerializer(serializers.Serializer):
+    challenge_token = serializers.CharField()
+    totp_code = serializers.CharField(max_length=8)
+
+
+class PlatformAdminSerializer(serializers.ModelSerializer):
+    permissions = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PlatformAdmin
+        fields = [
+            'id', 'email', 'full_name', 'role', 'is_active',
+            'mfa_enabled', 'failed_login_count', 'locked_until',
+            'last_login_at', 'last_login_ip', 'created_at', 'permissions'
+        ]
+        read_only_fields = fields
+
+    @extend_schema_field(serializers.ListField(child=serializers.CharField()))
+    def get_permissions(self, obj):
+        return obj.permissions
+
+
+class PlatformAdminSessionSerializer(serializers.ModelSerializer):
+    admin_email = serializers.CharField(source='admin.email', read_only=True)
+    admin_name = serializers.CharField(source='admin.full_name', read_only=True)
+
+    class Meta:
+        model = PlatformAdminSession
+        fields = [
+            'id', 'admin_email', 'admin_name', 'ip_address',
+            'user_agent', 'is_active', 'created_at', 'last_active_at', 'expires_at'
+        ]
+
+
+class InviteAdminSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+    full_name = serializers.CharField(max_length=150)
+    role = serializers.ChoiceField(choices=PlatformRole.choices)
+    temporary_password = serializers.CharField(min_length=8, write_only=True)
+
+
+class AssignRoleSerializer(serializers.Serializer):
+    role = serializers.ChoiceField(choices=PlatformRole.choices)
+    reason = serializers.CharField(required=False, allow_blank=True)
+
+
+# ==========================================
+# 2. Business & Tenant Serializers
+# ==========================================
+class PlatformBusinessListSerializer(serializers.ModelSerializer):
+    owner_name = serializers.CharField(source='owner.name', read_only=True)
+    owner_email = serializers.CharField(source='owner.email', read_only=True)
+    locations_count = serializers.IntegerField(source='locations.count', read_only=True)
+    members_count = serializers.IntegerField(source='members.count', read_only=True)
+    plan_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Business
+        fields = [
+            'id', 'name', 'industry_type', 'status', 'is_active',
+            'city', 'state', 'gstin', 'owner_name', 'owner_email',
+            'locations_count', 'members_count', 'plan_name',
+            'created_at', 'suspended_at', 'archived_at', 'deleted_at'
+        ]
+
+    @extend_schema_field(OpenApiTypes.STR)
+    def get_plan_name(self, obj):
+        if hasattr(obj, 'subscription') and obj.subscription and obj.subscription.plan:
+            return obj.subscription.plan.name
+        return "No Plan"
+
+
+class PlatformBusinessDetailSerializer(serializers.ModelSerializer):
+    owner = serializers.SerializerMethodField()
+    locations = serializers.SerializerMethodField()
+    members = serializers.SerializerMethodField()
+    subscription = serializers.SerializerMethodField()
+    monthly_sales_summary = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Business
+        fields = [
+            'id', 'name', 'industry_type', 'status', 'is_active',
+            'phone', 'email', 'website', 'address_line1', 'address_line2',
+            'city', 'state', 'pincode', 'gstin', 'currency', 'timezone',
+            'features', 'owner', 'locations', 'members', 'subscription',
+            'monthly_sales_summary', 'created_at', 'updated_at',
+            'suspended_at', 'suspension_reason', 'archived_at', 'deleted_at'
+        ]
+
+    @extend_schema_field(serializers.DictField())
+    def get_owner(self, obj):
+        return {
+            'id': str(obj.owner.id),
+            'name': obj.owner.name,
+            'email': obj.owner.email,
+            'phone': obj.owner.phone,
+        }
+
+    @extend_schema_field(serializers.ListField(child=serializers.DictField()))
+    def get_locations(self, obj):
+        return list(obj.locations.values('id', 'name', 'type', 'city', 'is_default', 'is_active'))
+
+    @extend_schema_field(serializers.ListField(child=serializers.DictField()))
+    def get_members(self, obj):
+        return [
+            {
+                'id': str(m.id),
+                'user_id': str(m.user.id),
+                'name': m.user.name,
+                'email': m.user.email,
+                'role': m.role,
+                'is_active': m.is_active,
+                'joined_at': m.joined_at,
+            }
+            for m in obj.members.select_related('user').all()
+        ]
+
+    @extend_schema_field(serializers.DictField(allow_null=True))
+    def get_subscription(self, obj):
+        if hasattr(obj, 'subscription') and obj.subscription:
+            sub = obj.subscription
+            return {
+                'id': str(sub.id),
+                'plan_name': sub.plan.name,
+                'plan_code': sub.plan.code,
+                'status': sub.status,
+                'trial_ends_at': sub.trial_ends_at,
+                'current_period_end': sub.current_period_end,
+            }
+        return None
+
+    @extend_schema_field(serializers.DictField())
+    def get_monthly_sales_summary(self, obj):
+        # Lightweight summary
+        from sales.models import Invoice
+        from django.utils import timezone
+        now = timezone.now()
+        thirty_days_ago = now - timezone.timedelta(days=30)
+        recent_invoices = Invoice.objects.filter(business=obj, created_at__gte=thirty_days_ago)
+        from django.db.models import Sum, Count
+        agg = recent_invoices.aggregate(total_amount=Sum('total_amount'), total_count=Count('id'))
+        return {
+            '30d_gmv': float(agg['total_amount'] or 0),
+            '30d_invoice_count': agg['total_count'] or 0,
+        }
+
+
+class BusinessSuspendSerializer(serializers.Serializer):
+    reason = serializers.CharField(required=True, min_length=5)
+
+
+class BusinessFeaturesSerializer(serializers.Serializer):
+    features = serializers.DictField(required=True)
+    reason = serializers.CharField(required=False, allow_blank=True)
+
+
+class BusinessDeleteRequestSerializer(serializers.Serializer):
+    reason = serializers.CharField(required=True, min_length=10)
+    typed_confirmation = serializers.CharField(required=True)
+
+
+# ==========================================
+# 3. User Directory Serializers
+# ==========================================
+class PlatformUserListSerializer(serializers.ModelSerializer):
+    businesses_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = [
+            'id', 'name', 'email', 'phone', 'role', 'is_active',
+            'is_staff', 'is_superuser', 'created_at', 'businesses_count'
+        ]
+
+    @extend_schema_field(OpenApiTypes.INT)
+    def get_businesses_count(self, obj):
+        return obj.business_memberships.count()
+
+
+class PlatformUserDetailSerializer(serializers.ModelSerializer):
+    memberships = serializers.SerializerMethodField()
+    owned_businesses = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = [
+            'id', 'name', 'email', 'phone', 'role', 'is_active',
+            'is_staff', 'created_at', 'updated_at', 'memberships', 'owned_businesses'
+        ]
+
+    @extend_schema_field(serializers.ListField(child=serializers.DictField()))
+    def get_memberships(self, obj):
+        return [
+            {
+                'id': str(m.id),
+                'business_id': str(m.business.id),
+                'business_name': m.business.name,
+                'role': m.role,
+                'is_active': m.is_active,
+                'joined_at': m.joined_at,
+            }
+            for m in obj.business_memberships.select_related('business').all()
+        ]
+
+    @extend_schema_field(serializers.ListField(child=serializers.DictField()))
+    def get_owned_businesses(self, obj):
+        return list(obj.owned_businesses.values('id', 'name', 'industry_type', 'status', 'is_active'))
+
+
+class UserDeactivateSerializer(serializers.Serializer):
+    reason = serializers.CharField(required=True, min_length=5)
+
+
+# ==========================================
+# 4. Audit & Approvals Serializers
+# ==========================================
+class PlatformAuditLogSerializer(serializers.ModelSerializer):
+    business_name = serializers.CharField(source='business.name', read_only=True)
+
+    class Meta:
+        model = PlatformAuditLog
+        fields = [
+            'id', 'actor_email', 'actor_role', 'category', 'action',
+            'outcome', 'risk_level', 'target_type', 'target_id',
+            'business', 'business_name', 'reason', 'before_state',
+            'after_state', 'ip_address', 'occurred_at'
+        ]
+
+
+class ApprovalRequestSerializer(serializers.ModelSerializer):
+    requester_email = serializers.CharField(source='requested_by.email', read_only=True)
+    approver_email = serializers.CharField(source='approver.email', read_only=True, allow_null=True)
+    business_name = serializers.CharField(source='business.name', read_only=True, allow_null=True)
+
+    class Meta:
+        model = ApprovalRequest
+        fields = [
+            'id', 'action_type', 'risk_level', 'target_type', 'target_id',
+            'business', 'business_name', 'payload', 'reason', 'status',
+            'requested_by', 'requester_email', 'requested_at',
+            'approver', 'approver_email', 'decided_at', 'decision_note',
+            'expires_at', 'executed_at', 'execution_result'
+        ]
+        read_only_fields = [
+            'id', 'status', 'requested_by', 'requested_at', 'approver',
+            'decided_at', 'executed_at', 'execution_result'
+        ]
+
+
+class ApprovalDecisionSerializer(serializers.Serializer):
+    decision_note = serializers.CharField(required=False, allow_blank=True)
+
+
+# ==========================================
+# 5. Operations, Incidents & Alerts Serializers
+# ==========================================
+class PlatformIncidentSerializer(serializers.ModelSerializer):
+    commander_name = serializers.CharField(source='commander.full_name', read_only=True, allow_null=True)
+
+    class Meta:
+        model = PlatformIncident
+        fields = [
+            'id', 'incident_number', 'title', 'description', 'severity',
+            'status', 'commander', 'commander_name', 'affected_services',
+            'updates', 'opened_at', 'resolved_at', 'created_at'
+        ]
+
+
+class IncidentCreateSerializer(serializers.Serializer):
+    title = serializers.CharField(max_length=200)
+    description = serializers.CharField()
+    severity = serializers.ChoiceField(choices=[('SEV1', 'SEV1'), ('SEV2', 'SEV2'), ('SEV3', 'SEV3'), ('SEV4', 'SEV4')])
+    affected_services = serializers.ListField(child=serializers.CharField(), required=False, default=list)
+
+
+class IncidentUpdateSerializer(serializers.Serializer):
+    message = serializers.CharField(required=True)
+    status = serializers.ChoiceField(choices=[('OPEN', 'OPEN'), ('INVESTIGATING', 'INVESTIGATING'), ('MITIGATED', 'MITIGATED'), ('RESOLVED', 'RESOLVED'), ('CLOSED', 'CLOSED')], required=False)
+
+
+class MaintenanceWindowSerializer(serializers.ModelSerializer):
+    created_by_name = serializers.CharField(source='created_by.full_name', read_only=True, allow_null=True)
+    target_business_name = serializers.CharField(source='target_business.name', read_only=True, allow_null=True)
+
+    class Meta:
+        model = MaintenanceWindow
+        fields = [
+            'id', 'title', 'description', 'scope', 'target_business',
+            'target_business_name', 'starts_at', 'ends_at', 'user_message',
+            'is_active', 'created_by_name', 'created_at'
+        ]
+
+
+class PlatformAlertSerializer(serializers.ModelSerializer):
+    business_name = serializers.CharField(source='business.name', read_only=True, allow_null=True)
+    acknowledged_by_name = serializers.CharField(source='acknowledged_by.full_name', read_only=True, allow_null=True)
+
+    class Meta:
+        model = PlatformAlert
+        fields = [
+            'id', 'severity', 'category', 'title', 'message',
+            'status', 'source', 'occurrence_count', 'business',
+            'business_name', 'first_seen_at', 'last_seen_at',
+            'acknowledged_by_name', 'acknowledged_at'
+        ]
+
+
+# ==========================================
+# 6. Data Export Serializers
+# ==========================================
+class DataExportRequestSerializer(serializers.ModelSerializer):
+    requester_email = serializers.CharField(source='requested_by.email', read_only=True)
+    scope_business_name = serializers.CharField(source='scope_business.name', read_only=True, allow_null=True)
+
+    class Meta:
+        model = DataExportRequest
+        fields = [
+            'id', 'export_type', 'scope_business', 'scope_business_name',
+            'filters', 'purpose', 'format', 'is_sensitive', 'status',
+            'record_count', 'file_size_bytes', 'download_count',
+            'expires_at', 'requester_email', 'created_at'
+        ]
+
+
+class CreateDataExportSerializer(serializers.Serializer):
+    export_type = serializers.ChoiceField(choices=['BUSINESSES', 'USERS', 'AUDIT_LOGS', 'INVOICES', 'PRODUCTS'])
+    scope_business_id = serializers.UUIDField(required=False, allow_null=True)
+    filters = serializers.DictField(required=False, default=dict)
+    purpose = serializers.CharField(required=True, min_length=5)
+    format = serializers.ChoiceField(choices=['CSV', 'JSON', 'XLSX'], default='CSV')
+
+
+# ==========================================
+# 7. SaaS Plans & Subscriptions Serializers
+# ==========================================
+class PlanSerializer(serializers.ModelSerializer):
+    subscribers_count = serializers.IntegerField(source='subscriptions.count', read_only=True)
+
+    class Meta:
+        model = Plan
+        fields = [
+            'id', 'code', 'name', 'description', 'status',
+            'billing_interval', 'price_amount', 'currency', 'trial_days',
+            'limits', 'entitlements', 'sort_order', 'subscribers_count',
+            'created_at', 'updated_at'
+        ]
+
+
+class SubscriptionSerializer(serializers.ModelSerializer):
+    business_name = serializers.CharField(source='business.name', read_only=True)
+    plan_name = serializers.CharField(source='plan.name', read_only=True)
+    plan_code = serializers.CharField(source='plan.code', read_only=True)
+
+    class Meta:
+        model = Subscription
+        fields = [
+            'id', 'business', 'business_name', 'plan', 'plan_name',
+            'plan_code', 'status', 'trial_starts_at', 'trial_ends_at',
+            'current_period_start', 'current_period_end', 'cancel_reason',
+            'cancelled_at', 'created_at', 'updated_at'
+        ]
+
+
+class SubscriptionAssignSerializer(serializers.Serializer):
+    business_id = serializers.UUIDField()
+    plan_id = serializers.UUIDField()
+    status = serializers.ChoiceField(choices=['TRIAL', 'ACTIVE'], default='ACTIVE')
+    reason = serializers.CharField(required=False, allow_blank=True)
+
+
+class ExtendTrialSerializer(serializers.Serializer):
+    additional_days = serializers.IntegerField(min_value=1, max_value=365)
+    reason = serializers.CharField(required=False, allow_blank=True)
+
+
+class AlertSuppressSerializer(serializers.Serializer):
+    reason = serializers.CharField(required=False, default="Suppressed by admin")
+
+
+class MaintenanceScheduleSerializer(serializers.Serializer):
+    title = serializers.CharField(max_length=200, required=True)
+    starts_at = serializers.DateTimeField(required=True)
+    ends_at = serializers.DateTimeField(required=True)
+    scope = serializers.CharField(max_length=50, required=False, default="FULL_PLATFORM")
+    user_message = serializers.CharField(required=False, allow_blank=True)
+
+
+class PlanCreateUpdateSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=50, required=True)
+    name = serializers.CharField(max_length=100, required=True)
+    price_amount = serializers.DecimalField(max_digits=10, decimal_places=2, required=False, default=0)
+    billing_interval = serializers.ChoiceField(choices=BillingInterval.choices, default=BillingInterval.MONTHLY)
+    trial_days = serializers.IntegerField(default=14, required=False)
+    limits = serializers.DictField(required=False, default=dict)
+    entitlements = serializers.DictField(required=False, default=dict)
+    description = serializers.CharField(required=False, allow_blank=True)

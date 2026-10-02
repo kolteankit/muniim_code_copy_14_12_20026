@@ -101,6 +101,7 @@ INSTALLED_APPS = [
     "core",
     "tenants",
     "pharmacy",
+    "platform_admin",
 ]
 
 MIDDLEWARE = [
@@ -318,8 +319,16 @@ AUTH_COOKIE_HTTPONLY = config("AUTH_COOKIE_HTTPONLY", default=True, cast=bool)
 AUTH_COOKIE_SAMESITE = config("AUTH_COOKIE_SAMESITE", default="None")
 
 SPECTACULAR_SETTINGS = {
-    'TITLE': 'Mini ERP API',
+    'TITLE': 'Mini ERP & Platform Admin API',
     'VERSION': '1.0.0',
+    'ENUM_NAME_OVERRIDES': {
+        'AccountUserRoleEnum': 'accounts.models.User.ROLE_CHOICES',
+        'TenantMemberRoleEnum': 'tenants.models.MemberRole',
+        'PlatformAdminRoleEnum': 'platform_admin.models.PlatformRole',
+        'BusinessStatusEnum': 'tenants.models.BusinessStatus',
+        'PlatformAlertStatusEnum': 'platform_admin.models.AlertStatus',
+        'SaaSSubscriptionStatusEnum': 'platform_admin.models.SubscriptionStatus',
+    },
     'APPEND_COMPONENTS': {
         'securitySchemes': {
             'cookieAuth': {
@@ -333,6 +342,12 @@ SPECTACULAR_SETTINGS = {
                 'in': 'header',
                 'name': 'X-Business-Id',
                 'description': 'Enter your active Business UUID (e.g. from /api/tenants/my-businesses/)',
+            },
+            'PlatformAdminAuth': {
+                'type': 'apiKey',
+                'in': 'cookie',
+                'name': 'muniim_admin_access',
+                'description': 'HttpOnly JWT cookie for Platform Control Center. Header fallback: Authorization: Bearer <token>',
             }
         }
     },
