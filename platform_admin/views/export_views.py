@@ -229,15 +229,42 @@ class SecureDownloadExportView(PlatformAdminBaseView):
             response = HttpResponse(json_content, content_type="application/json")
             response['Content-Disposition'] = f'attachment; filename="muniim_export_{export_req.export_type.lower()}_{export_req.id}.json"'
             return response
-        else:
-            buffer = io.StringIO()
-            writer = csv.writer(buffer)
-            writer.writerow(headers)
-            for r in data_records:
-                writer.writerow(r)
+        elif export_req.format == ExportFormat.XLSX:
+            try:
+                import openpyxl
+                wb = openpyxl.Workbook()
+                ws = wb.active
+                ws.title = f"Export_{export_req.export_type}"[:31]
+                ws.append(headers)
+                for r in data_records:
+                    clean_row = [
+                        val.isoformat() if hasattr(val, 'isoformat')
+                        else str(val) if (val is not None and not isinstance(val, (int, float, bool, str)))
+                        else val
+                        for val in r
+                    ]
+                    ws.append(clean_row)
 
-            csv_content = buffer.getvalue()
-            response = HttpResponse(csv_content, content_type="text/csv")
-            ext = "xlsx" if export_req.format == ExportFormat.XLSX else "csv"
-            response['Content-Disposition'] = f'attachment; filename="muniim_export_{export_req.export_type.lower()}_{export_req.id}.{ext}"'
-            return response
+                xlsx_buffer = io.BytesIO()
+                wb.save(xlsx_buffer)
+                xlsx_buffer.seek(0)
+                response = HttpResponse(
+                    xlsx_buffer.getvalue(),
+                    content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                )
+                response['Content-Disposition'] = f'attachment; filename="muniim_export_{export_req.export_type.lower()}_{export_req.id}.xlsx"'
+                return response
+            except ImportError:
+                # Graceful fallback to CSV if openpyxl is unavailable
+                pass
+
+        buffer = io.StringIO()
+        writer = csv.writer(buffer)
+        writer.writerow(headers)
+        for r in data_records:
+            writer.writerow(r)
+
+        csv_content = buffer.getvalue()
+        response = HttpResponse(csv_content, content_type="text/csv")
+        response['Content-Disposition'] = f'attachment; filename="muniim_export_{export_req.export_type.lower()}_{export_req.id}.csv"'
+        return response

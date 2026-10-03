@@ -27,19 +27,19 @@ class ListActiveAlertsView(PlatformAdminBaseView):
         queryset = PlatformAlert.objects.select_related('business', 'acknowledged_by').order_by('-last_seen_at')
 
         status_param = request.query_params.get('status')
-        if status_param:
-            queryset = queryset.filter(status=status_param)
-        else:
+        if status_param and status_param.upper() != 'ALL':
+            queryset = queryset.filter(status=status_param.upper())
+        elif not status_param:
             # Default to open and acknowledged
             queryset = queryset.filter(status__in=[AlertStatus.OPEN, AlertStatus.ACKNOWLEDGED])
 
         severity = request.query_params.get('severity')
-        if severity:
-            queryset = queryset.filter(severity=severity)
+        if severity and severity.upper() != 'ALL':
+            queryset = queryset.filter(severity=severity.upper())
 
         category = request.query_params.get('category')
-        if category:
-            queryset = queryset.filter(category=category)
+        if category and category.upper() != 'ALL':
+            queryset = queryset.filter(category=category.upper())
 
         serializer = PlatformAlertSerializer(queryset, many=True)
         return Response({"success": True, "data": serializer.data}, status=status.HTTP_200_OK)

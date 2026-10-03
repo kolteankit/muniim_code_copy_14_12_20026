@@ -1,8 +1,10 @@
 import json
 import uuid
+import io
 from datetime import timedelta
 from django.test import TestCase
 from django.utils import timezone
+from django.core.management import call_command
 from rest_framework.test import APIClient
 from rest_framework import status
 
@@ -601,3 +603,191 @@ class PlatformAdminIntegrationTests(TestCase):
         self.assertEqual(res_down["Content-Type"], "application/json")
         data = json.loads(res_down.content.decode())
         self.assertIsInstance(data, list)
+
+    def test_create_platform_admin_command(self):
+        out = io.StringIO()
+        call_command(
+            "create_platform_admin",
+            email="cmd_admin@muniim.internal",
+            password="CmdPassword123!",
+            name="Command Admin",
+            role="OPERATIONS_ADMIN",
+            mfa=True,
+            stdout=out
+        )
+        output = out.getvalue()
+        self.assertIn("[SUCCESS]", output)
+        self.assertIn("MFA:      Enabled", output)
+        self.assertIn("Secret:", output)
+        self.assertIn("OTP URI:", output)
+
+        admin = PlatformAdmin.objects.get(email="cmd_admin@muniim.internal")
+        self.assertEqual(admin.full_name, "Command Admin")
+        self.assertEqual(admin.role, PlatformRole.OPERATIONS_ADMIN)
+        self.assertTrue(admin.mfa_enabled)
+        self.assertIsNotNone(admin.mfa_secret)
+        self.assertTrue(admin.check_password("CmdPassword123!"))
+
+    def test_admin_login_mfa_failsafe_cannot_bypass(self):
+        # Create admin with mfa_enabled=True but empty mfa_secret
+        admin_no_secret = PlatformAdmin(
+            email="mfa_test@muniim.internal",
+            full_name="MFA Test Admin",
+            role=PlatformRole.SUPPORT_ADMIN,
+            is_active=True,
+            mfa_enabled=True,
+            mfa_secret=None
+        )
+        admin_no_secret.set_password("MfaPass123!")
+        admin_no_secret.save()
+
+        # Login should NOT bypass MFA
+        res_login = self.client.post("/api/platform-admin/auth/login/", {
+            "email": "mfa_test@muniim.internal",
+            "password": "MfaPass123!"
+        })
+        self.assertEqual(res_login.status_code, status.HTTP_200_OK)
+        self.assertTrue(res_login.data.get("mfa_required"))
+        self.assertIn("challenge_token", res_login.data)
+
+        # Verify mfa_secret was initialized
+        admin_no_secret.refresh_from_db()
+        self.assertIsNotNone(admin_no_secret.mfa_secret)
+
+    def test_user_reactivation_does_not_reactivate_suspended_store_memberships(self):
+        self._auth_as_owner()
+
+        # Create second store that is suspended
+        suspended_biz = Business.objects.create(
+            name="Suspended Pharmacy",
+            owner=self.biz_user,
+            industry_type=IndustryType.PHARMACY,
+            status=BusinessStatus.SUSPENDED,
+            is_active=False
+        )
+        suspended_member = BusinessMember.objects.create(
+            business=suspended_biz,
+            user=self.biz_user,
+            role=MemberRole.STAFF,
+            is_active=False
+        )
+
+        # Deactivate user
+        self.client.post(f"/api/platform-admin/users/{self.biz_user.id}/deactivate/", {
+            "reason": "Deactivation test"
+        })
+
+        # Reactivate user
+        res_react = self.client.post(f"/api/platform-admin/users/{self.biz_user.id}/activate/")
+        self.assertEqual(res_react.status_code, status.HTTP_200_OK)
+
+        # Active store membership should be reactivated
+        self.member.refresh_from_db()
+        self.assertTrue(self.member.is_active)
+
+        # Suspended store membership should remain inactive
+        suspended_member.refresh_from_db()
+        self.assertFalse(suspended_member.is_active)
+
+    def test_approvals_list_all_filter(self):
+        self._auth_as_owner()
+        # Create an executed approval
+        ApprovalRequest.objects.create(
+            action_type="TEST_ACTION",
+            status=ApprovalStatus.EXECUTED,
+            requested_by=self.owner,
+            approver=self.sec_admin,
+            reason="Test executed action",
+            expires_at=timezone.now() + timedelta(days=1)
+        )
+
+        # Default query returns only pending
+        res_pending = self.client.get("/api/platform-admin/approvals/")
+        self.assertEqual(res_pending.status_code, status.HTTP_200_OK)
+        for item in res_pending.data["data"]:
+            self.assertEqual(item["status"], "PENDING")
+
+        # Query with status=all returns both pending and executed
+        res_all = self.client.get("/api/platform-admin/approvals/?status=all")
+        self.assertEqual(res_all.status_code, status.HTTP_200_OK)
+        statuses = [item["status"] for item in res_all.data["data"]]
+        self.assertIn("EXECUTED", statuses)
+
+    def test_alerts_severity_all_filter(self):
+        self._auth_as_owner()
+        PlatformAlert.objects.create(
+            severity="CRITICAL",
+            category="SECURITY",
+            title="Critical Alert Test",
+            message="Test critical alert message",
+            status=AlertStatus.OPEN
+        )
+        PlatformAlert.objects.create(
+            severity="WARNING",
+            category="INFRASTRUCTURE",
+            title="Warning Alert Test",
+            message="Test warning alert message",
+            status=AlertStatus.OPEN
+        )
+
+        # Filter with severity=all
+        res_all = self.client.get("/api/platform-admin/alerts/?severity=all")
+        self.assertEqual(res_all.status_code, status.HTTP_200_OK)
+        severities = [a["severity"] for a in res_all.data["data"]]
+        self.assertIn("CRITICAL", severities)
+        self.assertIn("WARNING", severities)
+
+        # Filter with severity=critical
+        res_crit = self.client.get("/api/platform-admin/alerts/?severity=critical")
+        self.assertEqual(res_crit.status_code, status.HTTP_200_OK)
+        for a in res_crit.data["data"]:
+            self.assertEqual(a["severity"], "CRITICAL")
+
+    def test_maintenance_window_invalid_time_range(self):
+        self._auth_as_owner()
+        now = timezone.now()
+        res = self.client.post("/api/platform-admin/operations/maintenance/schedule/", {
+            "title": "Invalid Window",
+            "starts_at": (now + timedelta(hours=2)).isoformat(),
+            "ends_at": (now + timedelta(hours=1)).isoformat(), # ends before start
+            "scope": "FULL_PLATFORM"
+        })
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("ends_at", res.data["errors"])
+
+    def test_export_xlsx_binary_download(self):
+        self._auth_as_owner()
+        res_req = self.client.post("/api/platform-admin/exports/request/", {
+            "export_type": "BUSINESSES",
+            "purpose": "Statutory audit test",
+            "format": "XLSX"
+        })
+        self.assertEqual(res_req.status_code, status.HTTP_201_CREATED)
+        export_id = res_req.data["data"]["id"]
+
+        res_down = self.client.get(f"/api/platform-admin/exports/{export_id}/download/")
+        self.assertEqual(res_down.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            res_down["Content-Type"],
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+        self.assertTrue(len(res_down.content) > 100)
+
+    def test_extend_trial_from_past_expiry(self):
+        self._auth_as_owner()
+        # Set subscription trial_ends_at in past
+        self.subscription.trial_ends_at = timezone.now() - timedelta(days=5)
+        self.subscription.status = SubscriptionStatus.PAST_DUE
+        self.subscription.save()
+
+        res = self.client.post(f"/api/platform-admin/subscriptions/{self.subscription.id}/extend-trial/", {
+            "additional_days": 10,
+            "reason": "Grace period extension"
+        })
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.subscription.refresh_from_db()
+        # New trial_ends_at should be >= now + 9 days
+        self.assertTrue(self.subscription.trial_ends_at > timezone.now() + timedelta(days=9))
+        self.assertEqual(self.subscription.status, SubscriptionStatus.TRIAL)
+
+

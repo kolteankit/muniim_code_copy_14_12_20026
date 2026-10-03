@@ -230,8 +230,9 @@ class ExtendTrialView(PlatformAdminBaseView):
         additional_days = serializer.validated_data["additional_days"]
         reason = serializer.validated_data.get("reason", "")
 
-        current_end = sub.trial_ends_at or timezone.now()
-        sub.trial_ends_at = current_end + timedelta(days=additional_days)
+        now = timezone.now()
+        base_time = sub.trial_ends_at if (sub.trial_ends_at and sub.trial_ends_at > now) else now
+        sub.trial_ends_at = base_time + timedelta(days=additional_days)
         sub.status = SubscriptionStatus.TRIAL
         sub.changed_by = request.admin
         sub.save(update_fields=["trial_ends_at", "status", "changed_by", "updated_at"])

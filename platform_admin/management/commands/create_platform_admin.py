@@ -7,6 +7,7 @@ Usage:
 
 from django.core.management.base import BaseCommand
 from platform_admin.models import PlatformAdmin, PlatformRole
+from platform_admin.services.mfa import MFAService
 
 
 class Command(BaseCommand):
@@ -40,6 +41,8 @@ class Command(BaseCommand):
         admin.role = role_val
         admin.is_active = True
         admin.mfa_enabled = mfa_enabled
+        if mfa_enabled and not admin.mfa_secret:
+            admin.mfa_secret = MFAService.generate_secret()
         admin.failed_login_count = 0
         admin.locked_until = None
         admin.set_password(password)
@@ -51,3 +54,8 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(f"   Password: {password}"))
         self.stdout.write(self.style.SUCCESS(f"   Role:     {role_val}"))
         self.stdout.write(self.style.SUCCESS(f"   MFA:      {'Enabled' if mfa_enabled else 'Disabled'}"))
+        if mfa_enabled and admin.mfa_secret:
+            uri = MFAService.get_provisioning_uri(admin.mfa_secret, email)
+            self.stdout.write(self.style.SUCCESS(f"   Secret:   {admin.mfa_secret}"))
+            self.stdout.write(self.style.SUCCESS(f"   OTP URI:  {uri}"))
+

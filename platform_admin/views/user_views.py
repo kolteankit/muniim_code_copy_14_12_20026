@@ -6,6 +6,7 @@ from django.core.paginator import Paginator
 from drf_spectacular.utils import extend_schema, OpenApiResponse
 
 from accounts.models import User
+from tenants.models import BusinessStatus
 from ..models import AuditCategory, AuditOutcome, RiskLevel
 from ..serializers import (
     PlatformUserListSerializer, PlatformUserDetailSerializer,
@@ -199,8 +200,11 @@ class ReactivateUserView(PlatformAdminBaseView):
         user.is_active = True
         user.save(update_fields=["is_active", "updated_at"])
 
-        # Also reactivate store memberships
-        user.business_memberships.update(is_active=True)
+        # Also reactivate active store memberships (do not reactivate memberships in suspended/archived/deleted stores)
+        user.business_memberships.filter(
+            business__is_active=True,
+            business__status=BusinessStatus.ACTIVE
+        ).update(is_active=True)
 
         after_state = {"is_active": user.is_active}
 

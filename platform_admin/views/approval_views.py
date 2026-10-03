@@ -29,8 +29,13 @@ class ListPendingApprovalsView(PlatformAdminBaseView):
         responses={200: ApprovalRequestSerializer(many=True)}
     )
     def get(self, request):
-        status_param = request.query_params.get('status', ApprovalStatus.PENDING)
-        queryset = ApprovalRequest.objects.filter(status=status_param).select_related('requested_by', 'approver', 'business').order_by('-requested_at')
+        status_param = request.query_params.get('status')
+        queryset = ApprovalRequest.objects.select_related('requested_by', 'approver', 'business').order_by('-requested_at')
+        if status_param and status_param.upper() != 'ALL':
+            queryset = queryset.filter(status=status_param.upper())
+        elif not status_param:
+            queryset = queryset.filter(status=ApprovalStatus.PENDING)
+
         serializer = ApprovalRequestSerializer(queryset, many=True)
         return Response({"success": True, "data": serializer.data}, status=status.HTTP_200_OK)
 

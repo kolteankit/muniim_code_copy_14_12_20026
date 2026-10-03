@@ -48,7 +48,9 @@ class BusinessGuardService:
         business.email = f"deleted_{business.id}@anonymized.muniim.internal"
         business.save(update_fields=["status", "is_active", "deleted_at", "suspension_reason", "phone", "email"])
         
-        # Deactivate locations
+        # Deactivate locations and memberships
         business.locations.filter(is_active=True).update(is_active=False)
-        
+        business.members.filter(is_active=True).update(is_active=False)
+
         return business
+

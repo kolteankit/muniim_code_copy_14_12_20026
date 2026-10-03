@@ -96,7 +96,10 @@ class AdminLoginView(APIView):
             )
 
         # If MFA is enabled, return challenge token
-        if admin.mfa_enabled and admin.mfa_secret:
+        if admin.mfa_enabled:
+            if not admin.mfa_secret:
+                admin.mfa_secret = MFAService.generate_secret()
+                admin.save(update_fields=["mfa_secret"])
             challenge_payload = {
                 "admin_id": str(admin.id),
                 "token_type": "platform_admin_mfa_challenge",

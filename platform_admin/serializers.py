@@ -138,7 +138,17 @@ class PlatformBusinessDetailSerializer(serializers.ModelSerializer):
 
     @extend_schema_field(serializers.ListField(child=serializers.DictField()))
     def get_locations(self, obj):
-        return list(obj.locations.values('id', 'name', 'type', 'city', 'is_default', 'is_active'))
+        return [
+            {
+                'id': str(loc.id),
+                'name': loc.name,
+                'type': loc.type,
+                'city': loc.city,
+                'is_default': loc.is_default,
+                'is_active': loc.is_active,
+            }
+            for loc in obj.locations.all()
+        ]
 
     @extend_schema_field(serializers.ListField(child=serializers.DictField()))
     def get_members(self, obj):
@@ -244,7 +254,16 @@ class PlatformUserDetailSerializer(serializers.ModelSerializer):
 
     @extend_schema_field(serializers.ListField(child=serializers.DictField()))
     def get_owned_businesses(self, obj):
-        return list(obj.owned_businesses.values('id', 'name', 'industry_type', 'status', 'is_active'))
+        return [
+            {
+                'id': str(b.id),
+                'name': b.name,
+                'industry_type': b.industry_type,
+                'status': b.status,
+                'is_active': b.is_active,
+            }
+            for b in obj.owned_businesses.all()
+        ]
 
 
 class UserDeactivateSerializer(serializers.Serializer):
@@ -423,6 +442,12 @@ class MaintenanceScheduleSerializer(serializers.Serializer):
     ends_at = serializers.DateTimeField(required=True)
     scope = serializers.CharField(max_length=50, required=False, default="FULL_PLATFORM")
     user_message = serializers.CharField(required=False, allow_blank=True)
+
+    def validate(self, data):
+        if data.get("ends_at") <= data.get("starts_at"):
+            raise serializers.ValidationError({"ends_at": "Maintenance end time must be after the start time."})
+        return data
+
 
 
 class PlanCreateUpdateSerializer(serializers.Serializer):
