@@ -99,6 +99,14 @@ class PlatformAdmin(models.Model):
         return check_password(raw_password, self.password_hash)
 
     @property
+    def is_authenticated(self) -> bool:
+        return True
+
+    @property
+    def is_anonymous(self) -> bool:
+        return False
+
+    @property
     def is_locked(self) -> bool:
         if self.locked_until and self.locked_until > timezone.now():
             return True

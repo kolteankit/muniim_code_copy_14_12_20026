@@ -99,7 +99,8 @@ class ApproveRequestView(PlatformAdminBaseView):
             }, status=status.HTTP_403_FORBIDDEN)
 
         serializer = ApprovalDecisionSerializer(data=request.data)
-        serializer.is_valid()
+        if not serializer.is_valid():
+            return Response({"success": False, "errors": serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
         decision_note = serializer.validated_data.get("decision_note", "")
 
         with transaction.atomic():

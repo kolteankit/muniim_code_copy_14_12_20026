@@ -52,6 +52,25 @@ class PlatformAdminSessionSerializer(serializers.ModelSerializer):
         ]
 
 
+class AdminTokenRefreshSerializer(serializers.Serializer):
+    refresh_token = serializers.CharField(required=False, allow_blank=True, default='')
+
+
+class MFASetupResponseSerializer(serializers.Serializer):
+    secret = serializers.CharField()
+    provisioning_uri = serializers.CharField()
+    mfa_enabled = serializers.BooleanField()
+
+
+class MFAEnableSerializer(serializers.Serializer):
+    totp_code = serializers.CharField(max_length=8)
+
+
+class MFADisableSerializer(serializers.Serializer):
+    password = serializers.CharField(write_only=True)
+    totp_code = serializers.CharField(max_length=8, required=False, allow_blank=True)
+
+
 class InviteAdminSerializer(serializers.Serializer):
     email = serializers.EmailField()
     full_name = serializers.CharField(max_length=150)

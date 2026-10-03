@@ -154,42 +154,47 @@ class SecureDownloadExportView(PlatformAdminBaseView):
         if export_req.status not in [ExportStatus.READY, ExportStatus.DOWNLOADED]:
             return Response({"success": False, "message": f"Export is not ready (status: {export_req.status})."}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Generate CSV payload
-        buffer = io.StringIO()
-        writer = csv.writer(buffer)
+        data_records = []
+        headers = []
 
         if export_req.export_type == ExportType.BUSINESSES:
-            writer.writerow(["ID", "Name", "Industry", "Status", "City", "State", "GSTIN", "Created At"])
+            headers = ["ID", "Name", "Industry", "Status", "City", "State", "GSTIN", "Created At"]
             rows = Business.objects.all().values_list('id', 'name', 'industry_type', 'status', 'city', 'state', 'gstin', 'created_at')
-            for r in rows:
-                writer.writerow(r)
+            data_records = [list(r) for r in rows]
 
         elif export_req.export_type == ExportType.USERS:
-            writer.writerow(["ID", "Name", "Email", "Phone", "Role", "Is Active", "Created At"])
+            headers = ["ID", "Name", "Email", "Phone", "Role", "Is Active", "Created At"]
             rows = User.objects.all().values_list('id', 'name', 'email', 'phone', 'role', 'is_active', 'created_at')
-            for r in rows:
-                writer.writerow(r)
+            data_records = [list(r) for r in rows]
 
         elif export_req.export_type == ExportType.INVOICES:
-            writer.writerow(["Invoice Number", "Business", "Total Amount", "Status", "Payment Status", "Created At"])
+            headers = ["Invoice Number", "Business", "Total Amount", "Status", "Payment Status", "Created At"]
             qs = Invoice.objects.all()
             if export_req.scope_business:
                 qs = qs.filter(business=export_req.scope_business)
             rows = qs.values_list('invoice_number', 'business__name', 'total_amount', 'status', 'payment_status', 'created_at')
-            for r in rows:
-                writer.writerow(r)
+            data_records = [list(r) for r in rows]
 
         elif export_req.export_type == ExportType.PRODUCTS:
-            writer.writerow(["ID", "Name", "SKU", "Barcode", "Selling Price", "MRP", "Created At"])
+            headers = ["ID", "Name", "SKU", "Barcode", "Selling Price", "MRP", "Created At"]
             qs = Product.objects.all()
             if export_req.scope_business:
                 qs = qs.filter(business=export_req.scope_business)
             rows = qs.values_list('id', 'name', 'sku', 'barcode', 'selling_price', 'mrp', 'created_at')
-            for r in rows:
-                writer.writerow(r)
+            data_records = [list(r) for r in rows]
+
+        elif export_req.export_type == ExportType.AUDIT_LOGS:
+            from ..models import PlatformAuditLog
+            headers = ["Timestamp", "Actor Email", "Action", "Category", "Outcome", "Risk Level", "Target Type", "Target ID", "Reason"]
+            qs = PlatformAuditLog.objects.select_related('actor', 'business').order_by('-occurred_at')
+            if export_req.scope_business:
+                qs = qs.filter(business=export_req.scope_business)
+            rows = qs.values_list('occurred_at', 'actor_email', 'action', 'category', 'outcome', 'risk_level', 'target_type', 'target_id', 'reason')
+            data_records = [list(r) for r in rows]
 
         else:
-            writer.writerow(["Export Type Not Supported Dynamically"])
+            headers = ["Message"]
+            data_records = [["Export Type Not Supported Dynamically"]]
 
         export_req.download_count += 1
         export_req.status = ExportStatus.DOWNLOADED
@@ -203,11 +208,36 @@ class SecureDownloadExportView(PlatformAdminBaseView):
             actor=request.admin,
             target_type="DataExportRequest",
             target_id=str(export_req.id),
-            reason=f"Downloaded export {export_req.export_type}",
+            reason=f"Downloaded export {export_req.export_type} in format {export_req.format}",
             request=request
         )
 
-        csv_content = buffer.getvalue()
-        response = HttpResponse(csv_content, content_type="text/csv")
-        response['Content-Disposition'] = f'attachment; filename="muniim_export_{export_req.export_type.lower()}_{export_req.id}.csv"'
-        return response
+        if export_req.format == ExportFormat.JSON:
+            json_rows = []
+            for record in data_records:
+                row_dict = {}
+                for idx, col in enumerate(headers):
+                    val = record[idx] if idx < len(record) else None
+                    if hasattr(val, 'isoformat'):
+                        val = val.isoformat()
+                    elif hasattr(val, '__str__'):
+                        val = str(val)
+                    row_dict[col] = val
+                json_rows.append(row_dict)
+
+            json_content = json.dumps(json_rows, indent=2, default=str)
+            response = HttpResponse(json_content, content_type="application/json")
+            response['Content-Disposition'] = f'attachment; filename="muniim_export_{export_req.export_type.lower()}_{export_req.id}.json"'
+            return response
+        else:
+            buffer = io.StringIO()
+            writer = csv.writer(buffer)
+            writer.writerow(headers)
+            for r in data_records:
+                writer.writerow(r)
+
+            csv_content = buffer.getvalue()
+            response = HttpResponse(csv_content, content_type="text/csv")
+            ext = "xlsx" if export_req.format == ExportFormat.XLSX else "csv"
+            response['Content-Disposition'] = f'attachment; filename="muniim_export_{export_req.export_type.lower()}_{export_req.id}.{ext}"'
+            return response

@@ -139,7 +139,8 @@ class SuppressAlertView(PlatformAdminBaseView):
             return Response({"success": False, "message": "Alert not found."}, status=status.HTTP_404_NOT_FOUND)
 
         serializer = AlertSuppressSerializer(data=request.data)
-        serializer.is_valid()
+        if not serializer.is_valid():
+            return Response({"success": False, "errors": serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
         reason = serializer.validated_data.get("reason", "Suppressed by admin")
 
         alert.status = AlertStatus.SUPPRESSED

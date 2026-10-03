@@ -1,6 +1,8 @@
+import hashlib
+from django.utils import timezone
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.exceptions import AuthenticationFailed
-from .models import PlatformAdmin
+from .models import PlatformAdmin, PlatformAdminSession
 from .tokens import decode_admin_token, ADMIN_ACCESS_COOKIE
 
 
@@ -8,7 +10,8 @@ class PlatformAdminJWTAuthentication(BaseAuthentication):
     """
     Dedicated authentication backend for Platform Control Center (Super Admin).
     Reads JWT from HttpOnly cookie 'muniim_admin_access' or Authorization header.
-    Validates against the PlatformAdmin table and ensures account is active and unlocked.
+    Validates against the PlatformAdmin table and ensures account is active, unlocked,
+    and the specific session token is still active and unexpired in the database.
     """
 
     def authenticate(self, request):
@@ -43,6 +46,18 @@ class PlatformAdminJWTAuthentication(BaseAuthentication):
 
         if admin.is_locked:
             raise AuthenticationFailed("Platform admin account is temporarily locked due to failed login attempts.")
+
+        # 4. Enforce Session Invalidation Check (DB Session must exist, be active, and not expired)
+        token_hash = hashlib.sha256(token.encode()).hexdigest()
+        session_exists = PlatformAdminSession.objects.filter(
+            admin=admin,
+            session_token_hash=token_hash,
+            is_active=True,
+            expires_at__gt=timezone.now()
+        ).exists()
+
+        if not session_exists:
+            raise AuthenticationFailed("Session has been terminated, logged out, or expired. Please log in again.")
 
         # Attach admin instance to request
         request.admin = admin

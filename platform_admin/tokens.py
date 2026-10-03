@@ -1,3 +1,4 @@
+import uuid
 import jwt
 from datetime import datetime, timedelta, timezone
 from django.conf import settings
@@ -13,11 +14,12 @@ REFRESH_TOKEN_LIFETIME = timedelta(days=7)
 def generate_admin_tokens(admin):
     """
     Generates isolated JWT access and refresh tokens for Platform Admins.
-    Payload is explicitly tagged with token_type='platform_admin' to prevent token confusion.
+    Payload is explicitly tagged with token_type='platform_admin' and a unique JTI.
     """
     now = datetime.now(timezone.utc)
     
     access_payload = {
+        "jti": uuid.uuid4().hex,
         "admin_id": str(admin.id),
         "email": admin.email,
         "role": admin.role,
@@ -27,6 +29,7 @@ def generate_admin_tokens(admin):
     }
     
     refresh_payload = {
+        "jti": uuid.uuid4().hex,
         "admin_id": str(admin.id),
         "token_type": "platform_admin_refresh",
         "iat": now,

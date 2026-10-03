@@ -199,6 +199,9 @@ class ReactivateUserView(PlatformAdminBaseView):
         user.is_active = True
         user.save(update_fields=["is_active", "updated_at"])
 
+        # Also reactivate store memberships
+        user.business_memberships.update(is_active=True)
+
         after_state = {"is_active": user.is_active}
 
         AuditService.log(
@@ -209,7 +212,7 @@ class ReactivateUserView(PlatformAdminBaseView):
             actor=request.admin,
             target_type="User",
             target_id=str(user.id),
-            reason="User reactivated by platform admin",
+            reason="User and store memberships reactivated by platform admin",
             before_state=before_state,
             after_state=after_state,
             request=request
@@ -217,5 +220,5 @@ class ReactivateUserView(PlatformAdminBaseView):
 
         return Response({
             "success": True,
-            "message": f"User '{user.name}' ({user.email}) has been reactivated."
+            "message": f"User '{user.name}' ({user.email}) and store memberships have been reactivated."
         }, status=status.HTTP_200_OK)

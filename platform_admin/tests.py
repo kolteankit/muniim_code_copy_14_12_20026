@@ -11,13 +11,14 @@ from accounts.models import User
 from catalog.models import Product, Category, Unit
 from inventory.models import Batch
 from platform_admin.models import (
-    PlatformAdmin, PlatformRole, PlatformAuditLog, ApprovalRequest,
+    PlatformAdmin, PlatformAdminSession, PlatformRole, PlatformAuditLog, ApprovalRequest,
     ApprovalStatus, Plan, Subscription, SubscriptionStatus,
     PlatformIncident, IncidentStatus, PlatformAlert, AlertStatus,
     DataExportRequest, ExportStatus, ExportType, RiskLevel
 )
 from platform_admin.tokens import generate_admin_tokens, ADMIN_ACCESS_COOKIE
 from platform_admin.services.mfa import MFAService
+import hashlib
 
 
 class PlatformAdminIntegrationTests(TestCase):
@@ -103,11 +104,25 @@ class PlatformAdminIntegrationTests(TestCase):
     def _auth_as_owner(self):
         token, _ = generate_admin_tokens(self.owner)
         self.client.cookies[ADMIN_ACCESS_COOKIE] = token
+        token_hash = hashlib.sha256(token.encode()).hexdigest()
+        PlatformAdminSession.objects.create(
+            admin=self.owner,
+            session_token_hash=token_hash,
+            expires_at=timezone.now() + timedelta(hours=2),
+            is_active=True
+        )
         return token
 
     def _auth_as_sec_admin(self):
         token, _ = generate_admin_tokens(self.sec_admin)
         self.client.cookies[ADMIN_ACCESS_COOKIE] = token
+        token_hash = hashlib.sha256(token.encode()).hexdigest()
+        PlatformAdminSession.objects.create(
+            admin=self.sec_admin,
+            session_token_hash=token_hash,
+            expires_at=timezone.now() + timedelta(hours=2),
+            is_active=True
+        )
         return token
 
     # ============================================================
@@ -442,3 +457,147 @@ class PlatformAdminIntegrationTests(TestCase):
         response = self.client.get("/api/platform-admin/analytics/usage/")
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["data"]["totals"]["businesses"], 1)
+
+    # ============================================================
+    # 12. Security & Core Business Logic Audit Tests (Issues 1 - 7)
+    # ============================================================
+    def test_session_invalidation_after_logout_and_termination(self):
+        # 1. Login and get valid access cookie
+        res_login = self.client.post("/api/platform-admin/auth/login/", {
+            "email": "owner@muniim.internal",
+            "password": "AdminSecurePassword123!"
+        })
+        self.assertEqual(res_login.status_code, status.HTTP_200_OK)
+        access_token = res_login.data["tokens"]["access"]
+
+        # Call authenticated endpoint - works
+        res_me = self.client.get("/api/platform-admin/auth/me/")
+        self.assertEqual(res_me.status_code, status.HTTP_200_OK)
+
+        # Logout
+        res_logout = self.client.post("/api/platform-admin/auth/logout/")
+        self.assertEqual(res_logout.status_code, status.HTTP_200_OK)
+
+        # Subsequent request with old token is rejected
+        self.client.cookies[ADMIN_ACCESS_COOKIE] = access_token
+        res_after = self.client.get("/api/platform-admin/auth/me/")
+        self.assertEqual(res_after.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_suspended_store_blocked_from_erp_endpoints(self):
+        from core.permissions import IsBusinessMember
+        from rest_framework.request import Request
+        from django.test.client import RequestFactory
+
+        factory = RequestFactory()
+        req = factory.get('/api/sales/invoices/')
+        drf_req = Request(req)
+        drf_req._user = self.biz_user
+        drf_req.business_id = str(self.business.id)
+
+        perm = IsBusinessMember()
+        # Active store allows access
+        self.assertTrue(perm.has_permission(drf_req, None))
+
+        # Suspend store via Super Admin API
+        self._auth_as_owner()
+        res_suspend = self.client.post(f"/api/platform-admin/businesses/{self.business.id}/suspend/", {
+            "reason": "Non-compliance suspension"
+        })
+        self.assertEqual(res_suspend.status_code, status.HTTP_200_OK)
+
+        # Refresh business from DB
+        self.business.refresh_from_db()
+        self.assertEqual(self.business.status, BusinessStatus.SUSPENDED)
+        self.assertFalse(self.business.is_active)
+
+        # Verify access is now rejected
+        self.assertFalse(perm.has_permission(drf_req, None))
+
+    def test_admin_token_refresh_flow(self):
+        # Login
+        res_login = self.client.post("/api/platform-admin/auth/login/", {
+            "email": "owner@muniim.internal",
+            "password": "AdminSecurePassword123!"
+        })
+        refresh_token = res_login.data["tokens"]["refresh"]
+
+        # Refresh token
+        res_ref = self.client.post("/api/platform-admin/auth/refresh/", {
+            "refresh_token": refresh_token
+        })
+        self.assertEqual(res_ref.status_code, status.HTTP_200_OK)
+        self.assertTrue(res_ref.data["success"])
+        self.assertIn("access", res_ref.data["tokens"])
+
+        # Authenticate with new access token
+        new_access = res_ref.data["tokens"]["access"]
+        self.client.cookies[ADMIN_ACCESS_COOKIE] = new_access
+        res_me = self.client.get("/api/platform-admin/auth/me/")
+        self.assertEqual(res_me.status_code, status.HTTP_200_OK)
+
+    def test_admin_mfa_setup_and_enable_flow(self):
+        self._auth_as_sec_admin()
+
+        # 1. Setup endpoint
+        res_setup = self.client.get("/api/platform-admin/auth/mfa/setup/")
+        self.assertEqual(res_setup.status_code, status.HTTP_200_OK)
+        secret = res_setup.data["secret"]
+        self.assertIn("otpauth://", res_setup.data["provisioning_uri"])
+
+        # 2. Enable endpoint with TOTP code
+        import pyotp
+        totp = pyotp.TOTP(secret)
+        code = totp.now()
+
+        res_enable = self.client.post("/api/platform-admin/auth/mfa/enable/", {
+            "totp_code": code
+        })
+        self.assertEqual(res_enable.status_code, status.HTTP_200_OK)
+        self.sec_admin.refresh_from_db()
+        self.assertTrue(self.sec_admin.mfa_enabled)
+
+        # 3. Disable endpoint with password
+        res_disable = self.client.post("/api/platform-admin/auth/mfa/disable/", {
+            "password": "SecurityPass123!"
+        })
+        self.assertEqual(res_disable.status_code, status.HTTP_200_OK)
+        self.sec_admin.refresh_from_db()
+        self.assertFalse(self.sec_admin.mfa_enabled)
+
+    def test_user_reactivation_restores_store_memberships(self):
+        self._auth_as_owner()
+
+        # Deactivate user
+        res_deact = self.client.post(f"/api/platform-admin/users/{self.biz_user.id}/deactivate/", {
+            "reason": "Account under investigation"
+        })
+        self.assertEqual(res_deact.status_code, status.HTTP_200_OK)
+        self.member.refresh_from_db()
+        self.assertFalse(self.member.is_active)
+
+        # Reactivate user
+        res_react = self.client.post(f"/api/platform-admin/users/{self.biz_user.id}/activate/")
+        self.assertEqual(res_react.status_code, status.HTTP_200_OK)
+        self.biz_user.refresh_from_db()
+        self.member.refresh_from_db()
+        self.assertTrue(self.biz_user.is_active)
+        self.assertTrue(self.member.is_active)
+
+    def test_export_audit_logs_and_json_format(self):
+        self._auth_as_owner()
+
+        # Request JSON export of Audit Logs
+        res_req = self.client.post("/api/platform-admin/exports/request/", {
+            "export_type": "AUDIT_LOGS",
+            "purpose": "Security review",
+            "format": "JSON"
+        })
+        self.assertEqual(res_req.status_code, status.HTTP_201_CREATED)
+        export_id = res_req.data["data"]["id"]
+
+        # Download JSON
+        res_down = self.client.get(f"/api/platform-admin/exports/{export_id}/download/")
+        self.assertEqual(res_down.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_down["Content-Type"], "application/json")
+        data = json.loads(res_down.content.decode())
+        self.assertIsInstance(data, list)

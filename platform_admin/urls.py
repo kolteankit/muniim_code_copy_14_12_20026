@@ -1,7 +1,8 @@
 from django.urls import path
 from .views.auth_views import (
     AdminLoginView, MFAVerifyView, AdminLogoutView, AdminMeView,
-    AdminSessionsListView, TerminateSessionView
+    AdminSessionsListView, TerminateSessionView, AdminTokenRefreshView,
+    MFASetupView, MFAEnableView, MFADisableView
 )
 from .views.dashboard_views import (
     PlatformOverviewStatsView, IndustryBreakdownView, LiveActivityFeedView
@@ -43,10 +44,14 @@ from .views.saas_views import (
 
 urlpatterns = [
     # ----------------------------------------------------
-    # 1. Authentication & Session Security (6 APIs)
+    # 1. Authentication & Session Security (10 APIs)
     # ----------------------------------------------------
     path('auth/login/', AdminLoginView.as_view(), name='platform-admin-login'),
+    path('auth/refresh/', AdminTokenRefreshView.as_view(), name='platform-admin-refresh'),
     path('auth/mfa/verify/', MFAVerifyView.as_view(), name='platform-admin-mfa-verify'),
+    path('auth/mfa/setup/', MFASetupView.as_view(), name='platform-admin-mfa-setup'),
+    path('auth/mfa/enable/', MFAEnableView.as_view(), name='platform-admin-mfa-enable'),
+    path('auth/mfa/disable/', MFADisableView.as_view(), name='platform-admin-mfa-disable'),
     path('auth/logout/', AdminLogoutView.as_view(), name='platform-admin-logout'),
     path('auth/me/', AdminMeView.as_view(), name='platform-admin-me'),
     path('auth/sessions/', AdminSessionsListView.as_view(), name='platform-admin-sessions'),
