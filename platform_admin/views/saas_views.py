@@ -32,6 +32,7 @@ class ListPlansView(PlatformAdminBaseView):
     serializer_class = PlanSerializer
 
     @extend_schema(
+        tags=["Platform Admin / SaaS Plans & Subscriptions"],
         operation_id="platform_admin_plans_list",
         responses={200: PlanSerializer(many=True)}
     )
@@ -50,6 +51,7 @@ class CreateOrUpdatePlanView(PlatformAdminBaseView):
     serializer_class = PlanCreateUpdateSerializer
 
     @extend_schema(
+        tags=["Platform Admin / SaaS Plans & Subscriptions"],
         operation_id="platform_admin_plans_create_or_update",
         request=PlanCreateUpdateSerializer,
         responses={200: PlanSerializer, 201: PlanSerializer}
@@ -110,6 +112,7 @@ class ListSubscriptionsView(PlatformAdminBaseView):
     serializer_class = SubscriptionSerializer
 
     @extend_schema(
+        tags=["Platform Admin / SaaS Plans & Subscriptions"],
         operation_id="platform_admin_subscriptions_list",
         responses={200: SubscriptionSerializer(many=True)}
     )
@@ -137,6 +140,7 @@ class AssignSubscriptionView(PlatformAdminBaseView):
     serializer_class = SubscriptionAssignSerializer
 
     @extend_schema(
+        tags=["Platform Admin / SaaS Plans & Subscriptions"],
         operation_id="platform_admin_subscriptions_assign",
         request=SubscriptionAssignSerializer,
         responses={200: SubscriptionSerializer}
@@ -213,6 +217,7 @@ class ExtendTrialView(PlatformAdminBaseView):
     serializer_class = ExtendTrialSerializer
 
     @extend_schema(
+        tags=["Platform Admin / SaaS Plans & Subscriptions"],
         operation_id="platform_admin_subscriptions_extend_trial",
         request=ExtendTrialSerializer,
         responses={200: SubscriptionSerializer}
@@ -265,6 +270,7 @@ class PlatformUsageAnalyticsView(PlatformAdminBaseView):
     permission_classes = [IsPlatformAdminAuthenticated, platform_permission_required("analytics.read")]
 
     @extend_schema(
+        tags=["Platform Admin / SaaS Plans & Subscriptions"],
         operation_id="platform_admin_analytics_usage",
         responses={200: OpenApiResponse(description="Platform resource usage metrics")}
     )

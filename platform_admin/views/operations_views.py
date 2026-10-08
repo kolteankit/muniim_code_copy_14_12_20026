@@ -28,6 +28,7 @@ class SubsystemHealthProbesView(PlatformAdminBaseView):
     permission_classes = [IsPlatformAdminAuthenticated, platform_permission_required("operations.read")]
 
     @extend_schema(
+        tags=["Platform Admin / Operations & System Health"],
         operation_id="platform_admin_operations_health",
         responses={200: OpenApiResponse(description="Subsystem health status and latencies")}
     )
@@ -102,6 +103,7 @@ class ListIncidentsView(PlatformAdminBaseView):
     serializer_class = PlatformIncidentSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Operations & System Health"],
         operation_id="platform_admin_operations_incidents_list",
         responses={200: PlatformIncidentSerializer(many=True)}
     )
@@ -120,6 +122,7 @@ class CreateIncidentView(PlatformAdminBaseView):
     serializer_class = IncidentCreateSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Operations & System Health"],
         operation_id="platform_admin_operations_incidents_create",
         request=IncidentCreateSerializer,
         responses={201: PlatformIncidentSerializer}
@@ -178,6 +181,7 @@ class PostIncidentUpdateView(PlatformAdminBaseView):
     serializer_class = IncidentUpdateSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Operations & System Health"],
         operation_id="platform_admin_operations_incidents_update",
         request=IncidentUpdateSerializer,
         responses={200: PlatformIncidentSerializer}
@@ -239,6 +243,7 @@ class ListMaintenanceWindowsView(PlatformAdminBaseView):
     serializer_class = MaintenanceWindowSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Operations & System Health"],
         operation_id="platform_admin_operations_maintenance_list",
         responses={200: MaintenanceWindowSerializer(many=True)}
     )
@@ -257,6 +262,7 @@ class ScheduleMaintenanceView(PlatformAdminBaseView):
     serializer_class = MaintenanceScheduleSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Operations & System Health"],
         operation_id="platform_admin_operations_maintenance_schedule",
         request=MaintenanceScheduleSerializer,
         responses={201: MaintenanceWindowSerializer}

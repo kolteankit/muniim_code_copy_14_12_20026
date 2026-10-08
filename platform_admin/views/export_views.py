@@ -31,6 +31,7 @@ class RequestDataExportView(PlatformAdminBaseView):
     serializer_class = CreateDataExportSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Data Export Center"],
         operation_id="platform_admin_exports_request",
         request=CreateDataExportSerializer,
         responses={201: DataExportRequestSerializer}
@@ -96,6 +97,7 @@ class ListExportRequestsView(PlatformAdminBaseView):
     serializer_class = DataExportRequestSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Data Export Center"],
         operation_id="platform_admin_exports_list",
         responses={200: DataExportRequestSerializer(many=True)}
     )
@@ -113,6 +115,7 @@ class CheckExportProgressView(PlatformAdminBaseView):
     permission_classes = [IsPlatformAdminAuthenticated, platform_permission_required("exports.read")]
 
     @extend_schema(
+        tags=["Platform Admin / Data Export Center"],
         operation_id="platform_admin_exports_status",
         responses={200: OpenApiResponse(description="Export generation progress")}
     )
@@ -142,6 +145,7 @@ class SecureDownloadExportView(PlatformAdminBaseView):
     permission_classes = [IsPlatformAdminAuthenticated, platform_permission_required("exports.download")]
 
     @extend_schema(
+        tags=["Platform Admin / Data Export Center"],
         operation_id="platform_admin_exports_download",
         responses={200: OpenApiResponse(description="Export binary/CSV file download")}
     )

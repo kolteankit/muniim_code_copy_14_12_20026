@@ -25,6 +25,7 @@ class ListPendingApprovalsView(PlatformAdminBaseView):
     serializer_class = ApprovalRequestSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Four-Eyes Approvals"],
         operation_id="platform_admin_approvals_list",
         responses={200: ApprovalRequestSerializer(many=True)}
     )
@@ -49,6 +50,7 @@ class ApprovalDetailView(PlatformAdminBaseView):
     serializer_class = ApprovalRequestSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Four-Eyes Approvals"],
         operation_id="platform_admin_approvals_detail",
         responses={200: ApprovalRequestSerializer}
     )
@@ -72,6 +74,7 @@ class ApproveRequestView(PlatformAdminBaseView):
     serializer_class = ApprovalDecisionSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Four-Eyes Approvals"],
         operation_id="platform_admin_approvals_approve",
         request=ApprovalDecisionSerializer,
         responses={200: OpenApiResponse(description="Action approved and executed")}
@@ -159,6 +162,7 @@ class RejectRequestView(PlatformAdminBaseView):
     serializer_class = ApprovalDecisionSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Four-Eyes Approvals"],
         operation_id="platform_admin_approvals_reject",
         request=ApprovalDecisionSerializer,
         responses={200: OpenApiResponse(description="Action rejected")}

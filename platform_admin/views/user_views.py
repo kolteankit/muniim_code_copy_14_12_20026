@@ -26,6 +26,7 @@ class ListAllUsersView(PlatformAdminBaseView):
     serializer_class = PlatformUserListSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Global User Directory"],
         operation_id="platform_admin_users_list",
         responses={200: PlatformUserListSerializer(many=True)}
     )
@@ -76,6 +77,7 @@ class UserDetailView(PlatformAdminBaseView):
     serializer_class = PlatformUserDetailSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Global User Directory"],
         operation_id="platform_admin_users_detail",
         responses={200: PlatformUserDetailSerializer}
     )
@@ -97,6 +99,7 @@ class UserStoreAffiliationsView(PlatformAdminBaseView):
     permission_classes = [IsPlatformAdminAuthenticated, platform_permission_required("user.read")]
 
     @extend_schema(
+        tags=["Platform Admin / Global User Directory"],
         operation_id="platform_admin_users_affiliations",
         responses={200: OpenApiResponse(description="User store memberships")}
     )
@@ -132,6 +135,7 @@ class DeactivateUserView(PlatformAdminBaseView):
     serializer_class = UserDeactivateSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Global User Directory"],
         operation_id="platform_admin_users_deactivate",
         request=UserDeactivateSerializer,
         responses={200: OpenApiResponse(description="User deactivated")}
@@ -185,6 +189,7 @@ class ReactivateUserView(PlatformAdminBaseView):
     permission_classes = [IsPlatformAdminAuthenticated, platform_permission_required("user.activate")]
 
     @extend_schema(
+        tags=["Platform Admin / Global User Directory"],
         operation_id="platform_admin_users_reactivate",
         request=None,
         responses={200: OpenApiResponse(description="User reactivated")}

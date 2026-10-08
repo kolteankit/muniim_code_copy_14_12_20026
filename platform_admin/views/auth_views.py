@@ -32,6 +32,7 @@ class AdminLoginView(APIView):
     serializer_class = AdminLoginSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Authentication & Sessions"],
         operation_id="platform_admin_auth_login",
         responses={200: PlatformAdminSerializer}
     )
@@ -170,6 +171,7 @@ class MFAVerifyView(APIView):
     serializer_class = MFAVerifySerializer
 
     @extend_schema(
+        tags=["Platform Admin / Authentication & Sessions"],
         operation_id="platform_admin_auth_mfa_verify",
         responses={200: PlatformAdminSerializer}
     )
@@ -263,6 +265,7 @@ class AdminLogoutView(PlatformAdminBaseView):
     """
 
     @extend_schema(
+        tags=["Platform Admin / Authentication & Sessions"],
         operation_id="platform_admin_auth_logout",
         request=None,
         responses={200: PlatformAdminSerializer}
@@ -299,6 +302,7 @@ class AdminMeView(PlatformAdminBaseView):
     serializer_class = PlatformAdminSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Authentication & Sessions"],
         operation_id="platform_admin_auth_me",
         responses={200: PlatformAdminSerializer}
     )
@@ -317,6 +321,7 @@ class AdminSessionsListView(PlatformAdminBaseView):
     serializer_class = PlatformAdminSessionSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Authentication & Sessions"],
         operation_id="platform_admin_auth_sessions_list",
         responses={200: PlatformAdminSessionSerializer(many=True)}
     )
@@ -340,6 +345,7 @@ class TerminateSessionView(PlatformAdminBaseView):
     """
 
     @extend_schema(
+        tags=["Platform Admin / Authentication & Sessions"],
         operation_id="platform_admin_auth_session_terminate",
         request=None,
         responses={200: PlatformAdminSessionSerializer}
@@ -383,6 +389,7 @@ class AdminTokenRefreshView(APIView):
     serializer_class = AdminTokenRefreshSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Authentication & Sessions"],
         operation_id="platform_admin_auth_refresh",
         request=AdminTokenRefreshSerializer,
         responses={200: PlatformAdminSerializer}
@@ -472,6 +479,7 @@ class MFASetupView(PlatformAdminBaseView):
     serializer_class = MFASetupResponseSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Authentication & Sessions"],
         operation_id="platform_admin_auth_mfa_setup",
         responses={200: MFASetupResponseSerializer}
     )
@@ -499,6 +507,7 @@ class MFAEnableView(PlatformAdminBaseView):
     serializer_class = MFAEnableSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Authentication & Sessions"],
         operation_id="platform_admin_auth_mfa_enable",
         request=MFAEnableSerializer,
         responses={200: OpenApiResponse(description="MFA enabled successfully")}
@@ -551,6 +560,7 @@ class MFADisableView(PlatformAdminBaseView):
     serializer_class = MFADisableSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Authentication & Sessions"],
         operation_id="platform_admin_auth_mfa_disable",
         request=MFADisableSerializer,
         responses={200: OpenApiResponse(description="MFA disabled successfully")}

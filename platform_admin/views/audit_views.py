@@ -20,6 +20,7 @@ class QueryAuditLogsView(PlatformAdminBaseView):
     serializer_class = PlatformAuditLogSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Immutable Audit Logs"],
         operation_id="platform_admin_audit_logs_list",
         responses={200: PlatformAuditLogSerializer(many=True)}
     )
@@ -87,6 +88,7 @@ class AuditStateDiffView(PlatformAdminBaseView):
     serializer_class = PlatformAuditLogSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Immutable Audit Logs"],
         operation_id="platform_admin_audit_logs_diff_detail",
         responses={200: OpenApiResponse(description="Audit state diff and details")}
     )
@@ -135,6 +137,7 @@ class RetentionPoliciesView(PlatformAdminBaseView):
     permission_classes = [IsPlatformAdminAuthenticated, platform_permission_required("audit.read")]
 
     @extend_schema(
+        tags=["Platform Admin / Immutable Audit Logs"],
         operation_id="platform_admin_audit_retention_policies",
         responses={200: OpenApiResponse(description="Statutory retention schedules")}
     )

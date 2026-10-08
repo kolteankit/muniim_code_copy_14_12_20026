@@ -22,6 +22,7 @@ class ListPlatformAdminsView(PlatformAdminBaseView):
     serializer_class = PlatformAdminSerializer
 
     @extend_schema(
+        tags=["Platform Admin / RBAC & Permissions"],
         operation_id="platform_admin_rbac_admins_list",
         responses={200: PlatformAdminSerializer(many=True)}
     )
@@ -40,6 +41,7 @@ class InvitePlatformAdminView(PlatformAdminBaseView):
     serializer_class = InviteAdminSerializer
 
     @extend_schema(
+        tags=["Platform Admin / RBAC & Permissions"],
         operation_id="platform_admin_rbac_admins_invite",
         request=InviteAdminSerializer,
         responses={201: PlatformAdminSerializer}
@@ -95,6 +97,7 @@ class ListPlatformRolesView(PlatformAdminBaseView):
     permission_classes = [IsPlatformAdminAuthenticated, platform_permission_required("rbac.read")]
 
     @extend_schema(
+        tags=["Platform Admin / RBAC & Permissions"],
         operation_id="platform_admin_rbac_roles_list",
         responses={200: OpenApiResponse(description="Pre-defined platform roles")}
     )
@@ -119,6 +122,7 @@ class PermissionCatalogView(PlatformAdminBaseView):
     permission_classes = [IsPlatformAdminAuthenticated, platform_permission_required("rbac.read")]
 
     @extend_schema(
+        tags=["Platform Admin / RBAC & Permissions"],
         operation_id="platform_admin_rbac_permission_catalog",
         responses={200: OpenApiResponse(description="System permission catalog")}
     )
@@ -146,6 +150,7 @@ class AssignRoleView(PlatformAdminBaseView):
     serializer_class = AssignRoleSerializer
 
     @extend_schema(
+        tags=["Platform Admin / RBAC & Permissions"],
         operation_id="platform_admin_rbac_assign_role",
         request=AssignRoleSerializer,
         responses={200: PlatformAdminSerializer}
@@ -200,6 +205,7 @@ class RevokeRoleView(PlatformAdminBaseView):
     permission_classes = [IsPlatformAdminAuthenticated, platform_permission_required("rbac.manage")]
 
     @extend_schema(
+        tags=["Platform Admin / RBAC & Permissions"],
         operation_id="platform_admin_rbac_revoke_role",
         request=None,
         responses={200: PlatformAdminSerializer}

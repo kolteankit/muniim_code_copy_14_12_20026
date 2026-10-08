@@ -28,6 +28,7 @@ class ListAllBusinessesView(PlatformAdminBaseView):
     serializer_class = PlatformBusinessListSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Business & Tenants"],
         operation_id="platform_admin_businesses_list",
         responses={200: PlatformBusinessListSerializer(many=True)}
     )
@@ -81,6 +82,7 @@ class BusinessDetailView(PlatformAdminBaseView):
     serializer_class = PlatformBusinessDetailSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Business & Tenants"],
         operation_id="platform_admin_businesses_detail",
         responses={200: PlatformBusinessDetailSerializer}
     )
@@ -103,6 +105,7 @@ class SuspendBusinessView(PlatformAdminBaseView):
     serializer_class = BusinessSuspendSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Business & Tenants"],
         operation_id="platform_admin_businesses_suspend",
         request=BusinessSuspendSerializer,
         responses={200: OpenApiResponse(description="Business suspended")}
@@ -158,6 +161,7 @@ class ActivateBusinessView(PlatformAdminBaseView):
     permission_classes = [IsPlatformAdminAuthenticated, platform_permission_required("business.activate")]
 
     @extend_schema(
+        tags=["Platform Admin / Business & Tenants"],
         operation_id="platform_admin_businesses_activate",
         request=None,
         responses={200: OpenApiResponse(description="Business activated")}
@@ -209,6 +213,7 @@ class ArchiveBusinessView(PlatformAdminBaseView):
     permission_classes = [IsPlatformAdminAuthenticated, platform_permission_required("business.archive")]
 
     @extend_schema(
+        tags=["Platform Admin / Business & Tenants"],
         operation_id="platform_admin_businesses_archive",
         request=None,
         responses={200: OpenApiResponse(description="Business archived")}
@@ -259,6 +264,7 @@ class OverrideFeaturesView(PlatformAdminBaseView):
     serializer_class = BusinessFeaturesSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Business & Tenants"],
         operation_id="platform_admin_businesses_override_features",
         request=BusinessFeaturesSerializer,
         responses={200: OpenApiResponse(description="Features updated successfully")}
@@ -336,6 +342,7 @@ class RequestDeleteBusinessView(PlatformAdminBaseView):
     serializer_class = BusinessDeleteRequestSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Business & Tenants"],
         operation_id="platform_admin_businesses_request_delete",
         request=BusinessDeleteRequestSerializer,
         responses={202: OpenApiResponse(description="Delete request queued for approval")}

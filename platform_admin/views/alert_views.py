@@ -20,6 +20,7 @@ class ListActiveAlertsView(PlatformAdminBaseView):
     serializer_class = PlatformAlertSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Alert Center"],
         operation_id="platform_admin_alerts_list",
         responses={200: PlatformAlertSerializer(many=True)}
     )
@@ -53,6 +54,7 @@ class AcknowledgeAlertView(PlatformAdminBaseView):
     permission_classes = [IsPlatformAdminAuthenticated, platform_permission_required("alerts.manage")]
 
     @extend_schema(
+        tags=["Platform Admin / Alert Center"],
         operation_id="platform_admin_alerts_acknowledge",
         request=None,
         responses={200: OpenApiResponse(description="Alert acknowledged")}
@@ -91,6 +93,7 @@ class ResolveAlertView(PlatformAdminBaseView):
     permission_classes = [IsPlatformAdminAuthenticated, platform_permission_required("alerts.manage")]
 
     @extend_schema(
+        tags=["Platform Admin / Alert Center"],
         operation_id="platform_admin_alerts_resolve",
         request=None,
         responses={200: OpenApiResponse(description="Alert resolved")}
@@ -128,6 +131,7 @@ class SuppressAlertView(PlatformAdminBaseView):
     serializer_class = AlertSuppressSerializer
 
     @extend_schema(
+        tags=["Platform Admin / Alert Center"],
         operation_id="platform_admin_alerts_suppress",
         request=AlertSuppressSerializer,
         responses={200: OpenApiResponse(description="Alert suppressed")}

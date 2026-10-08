@@ -22,6 +22,7 @@ class PlatformOverviewStatsView(PlatformAdminBaseView):
     permission_classes = [IsPlatformAdminAuthenticated, platform_permission_required("dashboard.read")]
 
     @extend_schema(
+        tags=["Platform Admin / Command Center & Dashboard"],
         operation_id="platform_admin_dashboard_stats",
         responses={200: OpenApiResponse(description="Platform overview metrics")}
     )
@@ -75,6 +76,7 @@ class IndustryBreakdownView(PlatformAdminBaseView):
     permission_classes = [IsPlatformAdminAuthenticated, platform_permission_required("dashboard.read")]
 
     @extend_schema(
+        tags=["Platform Admin / Command Center & Dashboard"],
         operation_id="platform_admin_dashboard_industry_breakdown",
         responses={200: OpenApiResponse(description="Industry breakdown statistics")}
     )
@@ -118,6 +120,7 @@ class LiveActivityFeedView(PlatformAdminBaseView):
     permission_classes = [IsPlatformAdminAuthenticated, platform_permission_required("dashboard.read")]
 
     @extend_schema(
+        tags=["Platform Admin / Command Center & Dashboard"],
         operation_id="platform_admin_dashboard_activity_feed",
         responses={200: OpenApiResponse(description="Live platform activity feed")}
     )
