@@ -24,7 +24,7 @@ from .views.audit_views import (
     QueryAuditLogsView, AuditStateDiffView, RetentionPoliciesView
 )
 from .views.approval_views import (
-    ListPendingApprovalsView, ApprovalDetailView, ApproveRequestView, RejectRequestView
+    ListPendingApprovalsView, ApprovalStatsView, ApprovalDetailView, ApproveRequestView, RejectRequestView
 )
 from .views.operations_views import (
     SubsystemHealthProbesView, ListIncidentsView, CreateIncidentView,
@@ -102,9 +102,10 @@ urlpatterns = [
     path('audit/retention-policies/', RetentionPoliciesView.as_view(), name='platform-admin-retention-policies'),
 
     # ----------------------------------------------------
-    # 7. Four-Eyes Approvals (4 APIs)
+    # 7. Four-Eyes Approvals (5 APIs)
     # ----------------------------------------------------
     path('approvals/', ListPendingApprovalsView.as_view(), name='platform-admin-approvals-list'),
+    path('approvals/stats/', ApprovalStatsView.as_view(), name='platform-admin-approvals-stats'),
     path('approvals/<uuid:approval_id>/', ApprovalDetailView.as_view(), name='platform-admin-approval-detail'),
     path('approvals/<uuid:approval_id>/approve/', ApproveRequestView.as_view(), name='platform-admin-approval-approve'),
     path('approvals/<uuid:approval_id>/reject/', RejectRequestView.as_view(), name='platform-admin-approval-reject'),

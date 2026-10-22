@@ -4,7 +4,7 @@ from tenants.models import Business, BusinessMember, Location, IndustryType
 from accounts.models import User
 from .models import (
     PlatformAdmin, PlatformAdminSession, PlatformAuditLog,
-    ApprovalRequest, Plan, Subscription, PlatformIncident,
+    ApprovalRequest, ApprovalStatus, Plan, Subscription, PlatformIncident,
     MaintenanceWindow, PlatformAlert, DataExportRequest,
     PlatformRole, ROLE_PERMISSIONS_MAP, RiskLevel, BillingInterval
 )
@@ -115,6 +115,9 @@ class PlatformBusinessDetailSerializer(serializers.ModelSerializer):
     members = serializers.SerializerMethodField()
     subscription = serializers.SerializerMethodField()
     monthly_sales_summary = serializers.SerializerMethodField()
+    approval_history = serializers.SerializerMethodField()
+    has_pending_delete_request = serializers.SerializerMethodField()
+    pending_delete_request_id = serializers.SerializerMethodField()
 
     class Meta:
         model = Business
@@ -123,8 +126,10 @@ class PlatformBusinessDetailSerializer(serializers.ModelSerializer):
             'phone', 'email', 'website', 'address_line1', 'address_line2',
             'city', 'state', 'pincode', 'gstin', 'currency', 'timezone',
             'features', 'owner', 'locations', 'members', 'subscription',
-            'monthly_sales_summary', 'created_at', 'updated_at',
-            'suspended_at', 'suspension_reason', 'archived_at', 'deleted_at'
+            'monthly_sales_summary', 'approval_history',
+            'has_pending_delete_request', 'pending_delete_request_id',
+            'created_at', 'updated_at', 'suspended_at', 'suspension_reason',
+            'archived_at', 'deleted_at'
         ]
 
     @extend_schema_field(serializers.DictField())
@@ -193,6 +198,42 @@ class PlatformBusinessDetailSerializer(serializers.ModelSerializer):
             '30d_gmv': float(agg['total_amount'] or 0),
             '30d_invoice_count': agg['total_count'] or 0,
         }
+
+    @extend_schema_field(serializers.ListField(child=serializers.DictField()))
+    def get_approval_history(self, obj):
+        requests = obj.approval_requests.all().select_related('requested_by', 'approver').order_by('-requested_at')
+        return [
+            {
+                "id": str(req.id),
+                "action_type": req.action_type,
+                "status": "APPROVED" if req.status == ApprovalStatus.EXECUTED else req.status,
+                "raw_status": req.status,
+                "governance_status": "APPROVED" if req.status == ApprovalStatus.EXECUTED else req.status,
+                "reason": req.reason,
+                "requested_by": req.requested_by.email if req.requested_by else None,
+                "requested_at": req.requested_at.isoformat() if req.requested_at else None,
+                "approver": req.approver.email if req.approver else None,
+                "decided_at": req.decided_at.isoformat() if req.decided_at else None,
+                "decision_note": req.decision_note,
+                "execution_result": req.execution_result,
+            }
+            for req in requests
+        ]
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_has_pending_delete_request(self, obj):
+        return obj.approval_requests.filter(
+            action_type="BUSINESS_PERMANENT_DELETE",
+            status=ApprovalStatus.PENDING
+        ).exists()
+
+    @extend_schema_field(OpenApiTypes.STR)
+    def get_pending_delete_request_id(self, obj):
+        pending = obj.approval_requests.filter(
+            action_type="BUSINESS_PERMANENT_DELETE",
+            status=ApprovalStatus.PENDING
+        ).first()
+        return str(pending.id) if pending else None
 
 
 class BusinessSuspendSerializer(serializers.Serializer):
@@ -288,22 +329,95 @@ class PlatformAuditLogSerializer(serializers.ModelSerializer):
 
 class ApprovalRequestSerializer(serializers.ModelSerializer):
     requester_email = serializers.CharField(source='requested_by.email', read_only=True)
+    requester_name = serializers.CharField(source='requested_by.full_name', read_only=True, default='')
     approver_email = serializers.CharField(source='approver.email', read_only=True, allow_null=True)
+    approver_name = serializers.CharField(source='approver.full_name', read_only=True, allow_null=True)
     business_name = serializers.CharField(source='business.name', read_only=True, allow_null=True)
+    submitted_at = serializers.DateTimeField(source='requested_at', read_only=True)
+    created_at = serializers.DateTimeField(source='requested_at', read_only=True)
+    governance_status = serializers.SerializerMethodField()
+    status_display = serializers.SerializerMethodField()
+    target_user = serializers.SerializerMethodField()
+    target_name = serializers.SerializerMethodField()
+    target_display = serializers.SerializerMethodField()
+    can_approve = serializers.SerializerMethodField()
+    can_reject = serializers.SerializerMethodField()
 
     class Meta:
         model = ApprovalRequest
         fields = [
             'id', 'action_type', 'risk_level', 'target_type', 'target_id',
-            'business', 'business_name', 'payload', 'reason', 'status',
-            'requested_by', 'requester_email', 'requested_at',
-            'approver', 'approver_email', 'decided_at', 'decision_note',
-            'expires_at', 'executed_at', 'execution_result'
+            'business', 'business_name', 'target_user', 'target_name', 'target_display',
+            'payload', 'reason', 'status', 'governance_status', 'status_display',
+            'requested_by', 'requester_email', 'requester_name', 'requested_at',
+            'submitted_at', 'created_at',
+            'approver', 'approver_email', 'approver_name', 'decided_at', 'decision_note',
+            'expires_at', 'executed_at', 'execution_result',
+            'can_approve', 'can_reject'
         ]
         read_only_fields = [
             'id', 'status', 'requested_by', 'requested_at', 'approver',
             'decided_at', 'executed_at', 'execution_result'
         ]
+
+    @extend_schema_field(OpenApiTypes.STR)
+    def get_governance_status(self, obj):
+        if obj.status == ApprovalStatus.EXECUTED:
+            return "APPROVED"
+        return obj.status
+
+    @extend_schema_field(OpenApiTypes.STR)
+    def get_status_display(self, obj):
+        if obj.status == ApprovalStatus.EXECUTED:
+            return "Approved"
+        return obj.get_status_display()
+
+    @extend_schema_field(OpenApiTypes.STR)
+    def get_target_user(self, obj):
+        # Frontend table column: "TARGET USER"
+        if obj.target_type == 'Business':
+            if obj.business and obj.business.owner:
+                return obj.business.owner.email or obj.business.name
+            if obj.payload and obj.payload.get('business_name'):
+                return obj.payload.get('business_name')
+            if obj.business:
+                return obj.business.name
+        elif obj.target_type == 'User':
+            if obj.payload and obj.payload.get('user_email'):
+                return obj.payload.get('user_email')
+        return obj.target_id or 'N/A'
+
+    @extend_schema_field(OpenApiTypes.STR)
+    def get_target_name(self, obj):
+        if obj.business:
+            return obj.business.name
+        if obj.payload and obj.payload.get('business_name'):
+            return obj.payload.get('business_name')
+        return obj.target_id or ''
+
+    @extend_schema_field(OpenApiTypes.STR)
+    def get_target_display(self, obj):
+        if obj.business:
+            return f"{obj.business.name} ({obj.target_type})"
+        if obj.payload and obj.payload.get('business_name'):
+            return f"{obj.payload.get('business_name')} ({obj.target_type})"
+        return f"{obj.target_type}: {obj.target_id}"
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_can_approve(self, obj):
+        request = self.context.get('request')
+        if not request or not hasattr(request, 'admin'):
+            return False
+        # Four-eyes enforcement: cannot approve own request
+        if obj.requested_by_id == request.admin.id:
+            return False
+        if obj.status != ApprovalStatus.PENDING:
+            return False
+        return True
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_can_reject(self, obj):
+        return obj.status == ApprovalStatus.PENDING
 
 
 class ApprovalDecisionSerializer(serializers.Serializer):

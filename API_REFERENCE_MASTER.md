@@ -453,19 +453,48 @@ Base URL: `/api/platform-admin/`
 
 ---
 
-## 7. Four-Eyes Approvals (4 APIs)
+## 7. Four-Eyes Approvals (5 APIs)
 
-### 7.1 List Pending Approvals
-`GET /api/platform-admin/approvals/?status=PENDING`
+### 7.1 List Approvals Queue & Filtered History
+`GET /api/platform-admin/approvals/?status=ALL&q={search}&time_range=7d&page=1&page_size=20`
 - **Permission:** `approval.read`
-- **Response (200 OK):** List of all pending dual-custody authorization requests.
+- **Query Parameters:**
+  - `status`: `PENDING`, `APPROVED` (matches `EXECUTED`), `REJECTED`, or `ALL` (default if omitted is `PENDING` for queue mode)
+  - `q` / `search`: Search request ID, requester email/name, decider email/name, target business/user, or justification
+  - `time_range`: `7d` / `30d` / `today` / `90d`
+  - `from_date` / `to_date`: ISO date filters
+  - `requester`: Filter by requester admin ID or email
+  - `action_type`: `BUSINESS_PERMANENT_DELETE`, etc.
+  - `page` / `page_size`: Optional pagination
+- **Response (200 OK):**
+  - `data`: List of approval requests with `target_user`, `governance_status`, `submitted_at`, and decision metadata.
+  - `stats`: Real-time aggregated card counters (`pending`, `approved`, `rejected`, `total`).
+  - `meta`: Pagination data and totals.
 
 ---
 
-### 7.2 Approval Detail
+### 7.2 Approval Statistics & Command Metrics
+`GET /api/platform-admin/approvals/stats/`
+- **Permission:** `approval.read`
+- **Response (200 OK):**
+```json
+{
+  "success": true,
+  "data": {
+    "pending": 7,
+    "approved": 184,
+    "rejected": 10,
+    "total": 201
+  }
+}
+```
+
+---
+
+### 7.3 Approval Detail
 `GET /api/platform-admin/approvals/{approval_id}/`
 - **Permission:** `approval.read`
-- **Response (200 OK):** Full proposal payload, requesting admin, target entity, and risk level.
+- **Response (200 OK):** Full proposal payload, requesting admin, target entity, risk level, decision notes, and execution results.
 
 ---
 

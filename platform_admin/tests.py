@@ -701,8 +701,14 @@ class PlatformAdminIntegrationTests(TestCase):
             expires_at=timezone.now() + timedelta(days=1)
         )
 
-        # Default query returns only pending
-        res_pending = self.client.get("/api/platform-admin/approvals/")
+        # Default query returns all requests without omitting executed or approved ones
+        res_default = self.client.get("/api/platform-admin/approvals/")
+        self.assertEqual(res_default.status_code, status.HTTP_200_OK)
+        statuses_default = [item["status"] for item in res_default.data["data"]]
+        self.assertIn("EXECUTED", statuses_default)
+
+        # Query with status=PENDING returns only pending
+        res_pending = self.client.get("/api/platform-admin/approvals/?status=PENDING")
         self.assertEqual(res_pending.status_code, status.HTTP_200_OK)
         for item in res_pending.data["data"]:
             self.assertEqual(item["status"], "PENDING")
@@ -789,5 +795,131 @@ class PlatformAdminIntegrationTests(TestCase):
         # New trial_ends_at should be >= now + 9 days
         self.assertTrue(self.subscription.trial_ends_at > timezone.now() + timedelta(days=9))
         self.assertEqual(self.subscription.status, SubscriptionStatus.TRIAL)
+
+    def test_approvals_stats_endpoint(self):
+        self._auth_as_owner()
+        # Create requests in various statuses
+        ApprovalRequest.objects.create(
+            action_type="TEST_PENDING",
+            status=ApprovalStatus.PENDING,
+            requested_by=self.sec_admin,
+            reason="Pending check",
+            expires_at=timezone.now() + timedelta(days=1)
+        )
+        ApprovalRequest.objects.create(
+            action_type="TEST_EXECUTED",
+            status=ApprovalStatus.EXECUTED,
+            requested_by=self.owner,
+            approver=self.sec_admin,
+            reason="Executed check",
+            expires_at=timezone.now() + timedelta(days=1)
+        )
+        ApprovalRequest.objects.create(
+            action_type="TEST_REJECTED",
+            status=ApprovalStatus.REJECTED,
+            requested_by=self.owner,
+            approver=self.sec_admin,
+            reason="Rejected check",
+            expires_at=timezone.now() + timedelta(days=1)
+        )
+
+        res = self.client.get("/api/platform-admin/approvals/stats/")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertTrue(res.data["success"])
+        stats_data = res.data["data"]
+        self.assertGreaterEqual(stats_data["pending"], 1)
+        self.assertGreaterEqual(stats_data["approved"], 1)
+        self.assertGreaterEqual(stats_data["rejected"], 1)
+        self.assertEqual(stats_data["total"], stats_data["pending"] + stats_data["approved"] + stats_data["rejected"])
+
+    def test_approvals_filter_by_approved_and_rejected(self):
+        self._auth_as_owner()
+        ApprovalRequest.objects.create(
+            action_type="TEST_EXECUTED_2",
+            status=ApprovalStatus.EXECUTED,
+            requested_by=self.owner,
+            approver=self.sec_admin,
+            reason="Executed 2",
+            expires_at=timezone.now() + timedelta(days=1)
+        )
+        ApprovalRequest.objects.create(
+            action_type="TEST_REJECTED_2",
+            status=ApprovalStatus.REJECTED,
+            requested_by=self.owner,
+            approver=self.sec_admin,
+            reason="Rejected 2",
+            expires_at=timezone.now() + timedelta(days=1)
+        )
+
+        # Query with status=APPROVED should find EXECUTED requests
+        res_approved = self.client.get("/api/platform-admin/approvals/?status=APPROVED")
+        self.assertEqual(res_approved.status_code, status.HTTP_200_OK)
+        for item in res_approved.data["data"]:
+            self.assertIn(item["status"], ["APPROVED", "EXECUTED"])
+            self.assertEqual(item["governance_status"], "APPROVED")
+            self.assertIn("target_user", item)
+            self.assertIn("submitted_at", item)
+
+        # Query with status=REJECTED
+        res_rejected = self.client.get("/api/platform-admin/approvals/?status=REJECTED")
+        self.assertEqual(res_rejected.status_code, status.HTTP_200_OK)
+        for item in res_rejected.data["data"]:
+            self.assertEqual(item["status"], "REJECTED")
+            self.assertEqual(item["governance_status"], "REJECTED")
+
+    def test_approvals_search_and_time_filters(self):
+        self._auth_as_owner()
+        ApprovalRequest.objects.create(
+            action_type="UNIQUE_SEARCH_ACTION",
+            status=ApprovalStatus.PENDING,
+            requested_by=self.sec_admin,
+            reason="Special needle in haystack reason",
+            expires_at=timezone.now() + timedelta(days=1)
+        )
+
+        # Search by keyword
+        res_search = self.client.get("/api/platform-admin/approvals/?q=needle&status=all")
+        self.assertEqual(res_search.status_code, status.HTTP_200_OK)
+        self.assertGreaterEqual(len(res_search.data["data"]), 1)
+        self.assertEqual(res_search.data["data"][0]["action_type"], "UNIQUE_SEARCH_ACTION")
+
+        # Time filter (last 7 days)
+        res_time = self.client.get("/api/platform-admin/approvals/?time_range=7d&status=all")
+        self.assertEqual(res_time.status_code, status.HTTP_200_OK)
+        self.assertGreaterEqual(len(res_time.data["data"]), 1)
+
+    def test_business_governance_tracking(self):
+        self._auth_as_owner()
+        # Request deletion of test business
+        res_del = self.client.post(f"/api/platform-admin/businesses/{self.business.id}/delete-request/", {
+            "reason": "Statutory GDPR erasure request",
+            "typed_confirmation": self.business.name
+        })
+        self.assertEqual(res_del.status_code, status.HTTP_202_ACCEPTED)
+        app_id = res_del.data["approval_request_id"]
+
+        # Inspect business profile, verifying pending delete request is tracked
+        res_biz = self.client.get(f"/api/platform-admin/businesses/{self.business.id}/")
+        self.assertEqual(res_biz.status_code, status.HTTP_200_OK)
+        self.assertTrue(res_biz.data["data"]["has_pending_delete_request"])
+        self.assertEqual(res_biz.data["data"]["pending_delete_request_id"], app_id)
+        self.assertGreaterEqual(len(res_biz.data["data"]["approval_history"]), 1)
+
+        # Switch to security admin to approve
+        self._auth_as_sec_admin()
+        res_approve = self.client.post(f"/api/platform-admin/approvals/{app_id}/approve/", {
+            "decision_note": "Legal compliance verified"
+        })
+        self.assertEqual(res_approve.status_code, status.HTTP_200_OK)
+
+        # Verify business detail now shows approved in governance history
+        self._auth_as_owner()
+        res_biz_after = self.client.get(f"/api/platform-admin/businesses/{self.business.id}/")
+        self.assertEqual(res_biz_after.status_code, status.HTTP_200_OK)
+        self.assertFalse(res_biz_after.data["data"]["has_pending_delete_request"])
+        history = res_biz_after.data["data"]["approval_history"]
+        approved_item = next(h for h in history if h["id"] == app_id)
+        self.assertEqual(approved_item["status"], "APPROVED")
+        self.assertEqual(approved_item["decision_note"], "Legal compliance verified")
 
 
