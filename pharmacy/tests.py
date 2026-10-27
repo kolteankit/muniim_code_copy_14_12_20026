@@ -303,3 +303,267 @@ class PharmacyTests(TestCase):
         self.assertEqual(res_pdf["Content-Type"], "application/pdf")
         self.assertTrue(len(b"".join(res_pdf.streaming_content)) > 0)
 
+    def test_unified_medicine_creation_with_batch(self):
+        today = datetime.date.today()
+        payload = {
+            "name": "Amoxicillin 500mg Capsules",
+            "category": str(self.category.id),
+            "unit": str(self.unit.id),
+            "purchase_price": "45.00",
+            "selling_price": "75.00",
+            "mrp": "85.00",
+            "dosage_form": "CAPSULE",
+            "strength": "500mg",
+            "composition": "Amoxicillin Trihydrate 500mg",
+            "schedule_type": ScheduleType.SCHEDULE_H,
+            "requires_prescription": True,
+            "batch": {
+                "batch_number": "BAT-AMX-2026",
+                "manufacture_date": str(today - datetime.timedelta(days=30)),
+                "expiry_date": str(today + datetime.timedelta(days=365)),
+                "quantity": 100,
+            },
+        }
+        resp = self.client_pharma.post(
+            "/api/pharmacy/medicines/",
+            payload,
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.pharma_biz.id),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(resp.data["product_name"], "Amoxicillin 500mg Capsules")
+        self.assertEqual(resp.data["current_stock"], 100)
+        self.assertIsNotNone(resp.data["initial_batch_created"])
+        self.assertEqual(resp.data["initial_batch_created"]["batch_number"], "BAT-AMX-2026")
+
+    def test_new_batch_inward_for_existing_product(self):
+        today = datetime.date.today()
+        # Inwarding a new shipment for the existing self.medicine_product
+        payload = {
+            "product": str(self.medicine_product.id),
+            "batch_number": "BATCH-NEW-SHIPMENT-01",
+            "manufacture_date": str(today - datetime.timedelta(days=10)),
+            "expiry_date": str(today + datetime.timedelta(days=730)),
+            "quantity": 250,
+        }
+        resp = self.client_pharma.post(
+            "/api/pharmacy/batches/",
+            payload,
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.pharma_biz.id),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(resp.data["batch_number"], "BATCH-NEW-SHIPMENT-01")
+        self.assertEqual(resp.data["current_quantity"], 250)
+        # Verify product total stock updated
+        self.medicine_product.refresh_from_db()
+        self.assertEqual(self.medicine_product.current_stock, 250)
+
+    def test_batch_date_cross_validation(self):
+        today = datetime.date.today()
+        # 1. Past expiry date must fail
+        resp1 = self.client_pharma.post(
+            "/api/pharmacy/batches/",
+            {
+                "product": str(self.medicine_product.id),
+                "batch_number": "BAT-EXP-FAIL",
+                "expiry_date": str(today - datetime.timedelta(days=1)),
+                "quantity": 10,
+            },
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.pharma_biz.id),
+        )
+        self.assertEqual(resp1.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("expiry_date", str(resp1.data))
+
+        # 2. Future manufacture date must fail
+        resp2 = self.client_pharma.post(
+            "/api/pharmacy/batches/",
+            {
+                "product": str(self.medicine_product.id),
+                "batch_number": "BAT-MFG-FAIL",
+                "manufacture_date": str(today + datetime.timedelta(days=5)),
+                "expiry_date": str(today + datetime.timedelta(days=365)),
+                "quantity": 10,
+            },
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.pharma_biz.id),
+        )
+        self.assertEqual(resp2.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("manufacture_date", str(resp2.data))
+
+        # 3. Manufacture date after or equal to expiry date must fail
+        resp3 = self.client_pharma.post(
+            "/api/pharmacy/batches/",
+            {
+                "product": str(self.medicine_product.id),
+                "batch_number": "BAT-MFG-EXP-CONFLICT",
+                "manufacture_date": str(today),
+                "expiry_date": str(today),
+                "quantity": 10,
+            },
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.pharma_biz.id),
+        )
+        self.assertEqual(resp3.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_batch_expiry_filters_and_summary_endpoint(self):
+        today = datetime.date.today()
+        # Create an expired batch (using direct ORM to bypass validation for testing reporting)
+        ProductBatch.objects.create(
+            business=self.pharma_biz,
+            product=self.medicine_product,
+            location=self.pharma_loc,
+            batch_number="BAT-EXPIRED-TEST",
+            expiry_date=today - datetime.timedelta(days=10),
+            purchase_price=Decimal("15.00"),
+            selling_price=Decimal("30.00"),
+            initial_quantity=5,
+            current_quantity=5,
+        )
+        # Create a near-expiry batch (15 days)
+        ProductBatch.objects.create(
+            business=self.pharma_biz,
+            product=self.medicine_product,
+            location=self.pharma_loc,
+            batch_number="BAT-NEAR-EXP-TEST",
+            expiry_date=today + datetime.timedelta(days=15),
+            purchase_price=Decimal("15.00"),
+            selling_price=Decimal("30.00"),
+            initial_quantity=10,
+            current_quantity=10,
+        )
+
+        # 1. Filter ?status=expired
+        resp_exp = self.client_pharma.get(
+            "/api/pharmacy/batches/?status=expired",
+            HTTP_X_BUSINESS_ID=str(self.pharma_biz.id),
+        )
+        self.assertEqual(resp_exp.status_code, status.HTTP_200_OK)
+        numbers = [b["batch_number"] for b in resp_exp.data["results"]]
+        self.assertIn("BAT-EXPIRED-TEST", numbers)
+        self.assertNotIn("BAT-NEAR-EXP-TEST", numbers)
+
+        # 2. Filter ?expiring_days=30
+        resp_30 = self.client_pharma.get(
+            "/api/pharmacy/batches/?expiring_days=30",
+            HTTP_X_BUSINESS_ID=str(self.pharma_biz.id),
+        )
+        self.assertEqual(resp_30.status_code, status.HTTP_200_OK)
+        numbers_30 = [b["batch_number"] for b in resp_30.data["results"]]
+        self.assertIn("BAT-NEAR-EXP-TEST", numbers_30)
+
+        # 3. Expiry Summary Endpoint
+        resp_summary = self.client_pharma.get(
+            "/api/pharmacy/batches/expiry-summary/",
+            HTTP_X_BUSINESS_ID=str(self.pharma_biz.id),
+        )
+        self.assertEqual(resp_summary.status_code, status.HTTP_200_OK)
+        self.assertGreaterEqual(resp_summary.data["expired_count"], 1)
+        self.assertGreaterEqual(resp_summary.data["expiring_30_days"], 1)
+
+    def test_expired_batch_cannot_be_sold_on_invoice(self):
+        from sales.models import Invoice
+        today = datetime.date.today()
+        # Expired batch
+        expired_batch = ProductBatch.objects.create(
+            business=self.pharma_biz,
+            product=self.medicine_product,
+            location=self.pharma_loc,
+            batch_number="BAT-CANNOT-SELL",
+            expiry_date=today - datetime.timedelta(days=5),
+            purchase_price=Decimal("15.00"),
+            selling_price=Decimal("30.00"),
+            initial_quantity=10,
+            current_quantity=10,
+        )
+        invoice = Invoice.objects.create(
+            business=self.pharma_biz,
+            location=self.pharma_loc,
+            invoice_date=today,
+        )
+        # Attempt to bill the expired batch
+        resp = self.client_pharma.post(
+            "/api/invoice-items/",
+            {
+                "invoice": str(invoice.id),
+                "product": str(self.medicine_product.id),
+                "batch": str(expired_batch.id),
+                "quantity": 1,
+                "unit_price": "30.00",
+            },
+            HTTP_X_BUSINESS_ID=str(self.pharma_biz.id),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("expired", str(resp.data).lower())
+
+    def test_expired_stock_write_off_endpoint(self):
+        from inventory.models import StockMovement
+        today = datetime.date.today()
+        batch = ProductBatch.objects.create(
+            business=self.pharma_biz,
+            product=self.medicine_product,
+            location=self.pharma_loc,
+            batch_number="BAT-TO-DISPOSE",
+            expiry_date=today - datetime.timedelta(days=10),
+            purchase_price=Decimal("15.00"),
+            selling_price=Decimal("30.00"),
+            initial_quantity=20,
+            current_quantity=20,
+        )
+        # Ensure StockBalance exists with initial stock
+        from inventory.models import StockBalance
+        balance, _ = StockBalance.objects.get_or_create(
+            business=self.pharma_biz,
+            location=self.pharma_loc,
+            product=self.medicine_product,
+            defaults={"quantity": 20},
+        )
+        balance.quantity = 20
+        balance.save()
+
+        # Call write-off endpoint
+        resp = self.client_pharma.post(
+            f"/api/pharmacy/batches/{batch.id}/write-off/",
+            {
+                "quantity": 15,
+                "reason": "Expired stock disposed in compliance with bio-hazard norms",
+            },
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.pharma_biz.id),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data["written_off_quantity"], 15)
+        self.assertEqual(resp.data["remaining_batch_quantity"], 5)
+
+        batch.refresh_from_db()
+        self.assertEqual(batch.current_quantity, 5)
+
+        balance.refresh_from_db()
+        self.assertEqual(balance.quantity, 5)
+
+        # Verify audit trail
+        mv = StockMovement.objects.filter(source_id=batch.id, source_type="EXPIRED_WRITE_OFF").first()
+        self.assertIsNotNone(mv)
+        self.assertEqual(mv.quantity, 15)
+
+    def test_days_remaining_in_batch_serializer(self):
+        today = datetime.date.today()
+        batch = ProductBatch.objects.create(
+            business=self.pharma_biz,
+            product=self.medicine_product,
+            location=self.pharma_loc,
+            batch_number="BAT-DAYS-REMAINING",
+            expiry_date=today + datetime.timedelta(days=45),
+            purchase_price=Decimal("15.00"),
+            selling_price=Decimal("30.00"),
+            initial_quantity=10,
+            current_quantity=10,
+        )
+        resp = self.client_pharma.get(
+            f"/api/pharmacy/batches/{batch.id}/",
+            HTTP_X_BUSINESS_ID=str(self.pharma_biz.id),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data["days_remaining"], 45)
+

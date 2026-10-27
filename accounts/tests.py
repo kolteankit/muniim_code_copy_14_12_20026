@@ -312,4 +312,174 @@ class AuthTests(TestCase):
         resp = self.client.patch(self.me_url, {"email": "existing@test.com"}, format="json")
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertFalse(resp.data.get("success"))
+
+
+class ForgotPasswordTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.create_user(
+            email="pharma_user@test.com",
+            name="Pharma Specialist",
+            password="InitialPassword123!",
+        )
+        self.send_otp_url = '/api/auth/forgot-password/send-otp/'
+        self.verify_otp_url = '/api/auth/forgot-password/verify-otp/'
+        self.reset_url = '/api/auth/forgot-password/reset/'
+        from django.core.cache import cache
+        cache.clear()
+
+    def _extract_otp_from_email(self, email_message):
+        import re
+        match = re.search(r'\b\d{6}\b', email_message.body)
+        return match.group(0) if match else None
+
+    def test_send_otp_success_dispatches_email_and_hashes_otp(self):
+        from django.core import mail
+        from .models import PasswordResetOTP
+
+        mail.outbox.clear()
+        resp = self.client.post(self.send_otp_url, {"email": "pharma_user@test.com"})
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertTrue(resp.data.get("success"))
+        self.assertIn("verification code has been sent", resp.data.get("message"))
+
+        # Verify email was dispatched
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ["pharma_user@test.com"])
+        otp_in_email = self._extract_otp_from_email(mail.outbox[0])
+        self.assertIsNotNone(otp_in_email)
+        self.assertEqual(len(otp_in_email), 6)
+
+        # Verify database record
+        record = PasswordResetOTP.objects.filter(user=self.user, is_used=False).first()
+        self.assertIsNotNone(record)
+        self.assertNotEqual(record.otp_hash, otp_in_email)  # Must be hashed, never plaintext
+        self.assertTrue(record.check_otp(otp_in_email))
+
+    def test_send_otp_nonexistent_email_prevents_user_enumeration(self):
+        from django.core import mail
+        mail.outbox.clear()
+
+        resp = self.client.post(self.send_otp_url, {"email": "does_not_exist@test.com"})
+        # Must return the exact same 200 response to prevent enumeration
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertTrue(resp.data.get("success"))
+        self.assertIn("verification code has been sent", resp.data.get("message"))
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_verify_otp_success_and_issues_reset_token(self):
+        from django.core import mail
+        mail.outbox.clear()
+        self.client.post(self.send_otp_url, {"email": "pharma_user@test.com"})
+        otp = self._extract_otp_from_email(mail.outbox[0])
+
+        resp = self.client.post(self.verify_otp_url, {
+            "email": "pharma_user@test.com",
+            "otp": otp,
+        })
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertTrue(resp.data.get("success"))
+        reset_token = resp.data.get("reset_token")
+        self.assertIsNotNone(reset_token)
+        self.assertGreater(len(reset_token), 16)
+
+    def test_verify_otp_invalid_attempts_locks_out(self):
+        from django.core import mail
+        mail.outbox.clear()
+        self.client.post(self.send_otp_url, {"email": "pharma_user@test.com"})
+
+        # Send 4 invalid attempts
+        for i in range(4):
+            resp = self.client.post(self.verify_otp_url, {
+                "email": "pharma_user@test.com",
+                "otp": "000000",
+            })
+            self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn(f"{4 - i} attempt(s) remaining", resp.data.get("message", ""))
+
+        # 5th invalid attempt triggers lockout
+        resp5 = self.client.post(self.verify_otp_url, {
+            "email": "pharma_user@test.com",
+            "otp": "000000",
+        })
+        self.assertEqual(resp5.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("locked", resp5.data.get("message", "").lower())
+
+    def test_verify_otp_expired_code_fails(self):
+        from django.core import mail
+        from django.utils import timezone
+        from datetime import timedelta
+        from .models import PasswordResetOTP
+
+        mail.outbox.clear()
+        self.client.post(self.send_otp_url, {"email": "pharma_user@test.com"})
+        otp = self._extract_otp_from_email(mail.outbox[0])
+
+        # Force expire the OTP in the DB
+        record = PasswordResetOTP.objects.filter(user=self.user, is_used=False).first()
+        record.expires_at = timezone.now() - timedelta(minutes=1)
+        record.save()
+
+        resp = self.client.post(self.verify_otp_url, {
+            "email": "pharma_user@test.com",
+            "otp": otp,
+        })
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("expired", resp.data.get("message", "").lower())
+
+    def test_reset_password_lifecycle_and_single_use_enforcement(self):
+        from django.core import mail
+        mail.outbox.clear()
+        self.client.post(self.send_otp_url, {"email": "pharma_user@test.com"})
+        otp = self._extract_otp_from_email(mail.outbox[0])
+
+        # Verify OTP
+        v_resp = self.client.post(self.verify_otp_url, {
+            "email": "pharma_user@test.com",
+            "otp": otp,
+        })
+        reset_token = v_resp.data["reset_token"]
+
+        # Reset password
+        r_resp = self.client.post(self.reset_url, {
+            "reset_token": reset_token,
+            "new_password": "BrandNewSecretPassword99!",
+            "confirm_password": "BrandNewSecretPassword99!",
+        })
+        self.assertEqual(r_resp.status_code, status.HTTP_200_OK)
+        self.assertTrue(r_resp.data.get("success"))
+
+        # Verify user password was changed in DB
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password("BrandNewSecretPassword99!"))
+        self.assertFalse(self.user.check_password("InitialPassword123!"))
+
+        # Security check: Single-use token cannot be reused
+        reuse_resp = self.client.post(self.reset_url, {
+            "reset_token": reset_token,
+            "new_password": "AnotherNewPassword100!",
+            "confirm_password": "AnotherNewPassword100!",
+        })
+        self.assertEqual(reuse_resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("invalid or expired", reuse_resp.data.get("message", "").lower())
+
+    def test_reset_password_mismatched_confirmation_fails(self):
+        from django.core import mail
+        mail.outbox.clear()
+        self.client.post(self.send_otp_url, {"email": "pharma_user@test.com"})
+        otp = self._extract_otp_from_email(mail.outbox[0])
+
+        v_resp = self.client.post(self.verify_otp_url, {
+            "email": "pharma_user@test.com",
+            "otp": otp,
+        })
+        reset_token = v_resp.data["reset_token"]
+
+        r_resp = self.client.post(self.reset_url, {
+            "reset_token": reset_token,
+            "new_password": "Password123!",
+            "confirm_password": "DifferentPassword456!",
+        })
+        self.assertEqual(r_resp.status_code, status.HTTP_400_BAD_REQUEST)
+
 

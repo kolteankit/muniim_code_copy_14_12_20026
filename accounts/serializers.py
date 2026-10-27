@@ -118,3 +118,51 @@ class LogoutResponseSerializer(serializers.Serializer):
 
 class EmptySerializer(serializers.Serializer):
     pass
+
+
+class ForgotPasswordSendOTPSerializer(serializers.Serializer):
+    email = serializers.EmailField(required=True, help_text="Registered account email address")
+
+    def validate_email(self, value):
+        return value.strip().lower()
+
+
+class ForgotPasswordSendOTPResponseSerializer(serializers.Serializer):
+    success = serializers.BooleanField(default=True)
+    message = serializers.CharField(default="If an active account exists with this email, a 6-digit verification code has been sent.")
+
+
+class ForgotPasswordVerifyOTPSerializer(serializers.Serializer):
+    email = serializers.EmailField(required=True, help_text="Registered account email address")
+    otp = serializers.CharField(required=True, min_length=6, max_length=6, help_text="6-digit numeric verification code")
+
+    def validate_email(self, value):
+        return value.strip().lower()
+
+    def validate_otp(self, value):
+        cleaned = value.strip()
+        if not cleaned.isdigit() or len(cleaned) != 6:
+            raise serializers.ValidationError("Verification code must be exactly 6 numeric digits.")
+        return cleaned
+
+
+class ForgotPasswordVerifyOTPResponseSerializer(serializers.Serializer):
+    success = serializers.BooleanField(default=True)
+    message = serializers.CharField(default="Verification code verified successfully.")
+    reset_token = serializers.CharField(help_text="Single-use token valid for 10 minutes to reset your password")
+
+
+class ForgotPasswordResetSerializer(serializers.Serializer):
+    reset_token = serializers.CharField(required=True, max_length=64, help_text="Valid reset token obtained from OTP verification")
+    new_password = serializers.CharField(write_only=True, required=True, min_length=6, help_text="New password")
+    confirm_password = serializers.CharField(write_only=True, required=True, help_text="Confirm new password")
+
+    def validate(self, attrs):
+        if attrs["new_password"] != attrs["confirm_password"]:
+            raise serializers.ValidationError({"confirm_password": "New passwords do not match."})
+        return attrs
+
+
+class ForgotPasswordResetResponseSerializer(serializers.Serializer):
+    success = serializers.BooleanField(default=True)
+    message = serializers.CharField(default="Password has been reset successfully. Please log in with your new password.")

@@ -17,6 +17,9 @@ from rest_framework_simplejwt.serializers import (
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 
+import secrets
+from django.db import transaction
+from django.contrib.auth.hashers import make_password
 from .cookies import (
     clear_auth_cookies,
     get_refresh_token_from_request,
@@ -25,7 +28,8 @@ from .cookies import (
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from tenants.models import BusinessMember
-from .models import LoginAttempt, User
+from .models import LoginAttempt, User, PasswordResetOTP
+from .emails import send_password_reset_otp_email
 from .serializers import (
     ChangePasswordResponseSerializer,
     ChangePasswordSerializer,
@@ -38,6 +42,12 @@ from .serializers import (
     RegisterSerializer,
     UserProfileUpdateSerializer,
     UserSerializer,
+    ForgotPasswordSendOTPSerializer,
+    ForgotPasswordSendOTPResponseSerializer,
+    ForgotPasswordVerifyOTPSerializer,
+    ForgotPasswordVerifyOTPResponseSerializer,
+    ForgotPasswordResetSerializer,
+    ForgotPasswordResetResponseSerializer,
 )
 
 
@@ -442,3 +452,231 @@ class ChangePasswordView(APIView):
             refresh_token=str(new_refresh),
         )
         return response
+
+
+@extend_schema(
+    tags=['Auth'],
+    request=ForgotPasswordSendOTPSerializer,
+    responses={
+        200: ForgotPasswordSendOTPResponseSerializer,
+        400: OpenApiResponse(description="Invalid email format"),
+    },
+    description="Initiates password reset by sending a 6-digit OTP to the registered email address. "
+                "Security hardened against user enumeration: returns identical response regardless of whether the email exists.",
+)
+class ForgotPasswordSendOTPView(APIView):
+    permission_classes = [AllowAny]
+    throttle_scope = 'password_reset'
+    throttle_classes = [ScopedRateThrottle]
+
+    def post(self, request):
+        serializer = ForgotPasswordSendOTPSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data['email']
+
+        user = User.objects.filter(email__iexact=email, is_active=True).first()
+
+        if user:
+            # Invalidate any prior active unverified OTPs for this user
+            PasswordResetOTP.objects.filter(
+                user=user, is_used=False, is_verified=False
+            ).update(is_used=True)
+
+            # Generate cryptographically secure 6-digit OTP
+            raw_otp = f"{secrets.randbelow(1_000_000):06d}"
+            expires_at = timezone.now() + timedelta(minutes=10)
+
+            otp_record = PasswordResetOTP(
+                user=user,
+                expires_at=expires_at,
+            )
+            otp_record.set_otp(raw_otp)
+            otp_record.save()
+
+            # Dispatch email asynchronously / directly
+            send_password_reset_otp_email(
+                user_email=user.email,
+                user_name=user.name,
+                otp=raw_otp,
+            )
+        else:
+            # Timing attack mitigation: perform dummy password hashing
+            make_password("000000")
+
+        return Response(
+            {
+                "success": True,
+                "message": "If an active account exists with this email, a 6-digit verification code has been sent.",
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+@extend_schema(
+    tags=['Auth'],
+    request=ForgotPasswordVerifyOTPSerializer,
+    responses={
+        200: ForgotPasswordVerifyOTPResponseSerializer,
+        400: OpenApiResponse(description="Invalid code, expired code, or maximum attempts reached"),
+    },
+    description="Verifies the 6-digit OTP sent to the user email. "
+                "Enforces maximum 5 attempts lockout to prevent brute-force attacks. "
+                "Returns a single-use reset_token valid for 10 minutes upon success.",
+)
+class ForgotPasswordVerifyOTPView(APIView):
+    permission_classes = [AllowAny]
+    throttle_scope = 'password_reset'
+    throttle_classes = [ScopedRateThrottle]
+
+    def post(self, request):
+        serializer = ForgotPasswordVerifyOTPSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data['email']
+        otp = serializer.validated_data['otp']
+
+        user = User.objects.filter(email__iexact=email, is_active=True).first()
+        if not user:
+            # Constant-time dummy computation
+            make_password("000000")
+            return Response(
+                {"success": False, "message": "Invalid or expired verification code."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Retrieve the latest active OTP record
+        otp_record = PasswordResetOTP.objects.filter(
+            user=user, is_used=False, is_verified=False
+        ).first()
+
+        if not otp_record:
+            return Response(
+                {"success": False, "message": "No active verification code found. Please request a new code."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Check expiration
+        if otp_record.is_expired():
+            otp_record.is_used = True
+            otp_record.save(update_fields=['is_used'])
+            return Response(
+                {"success": False, "message": "Verification code has expired. Please request a new code."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Check brute force attempts (max 5)
+        if otp_record.attempts >= 5:
+            otp_record.is_used = True
+            otp_record.save(update_fields=['is_used'])
+            return Response(
+                {"success": False, "message": "Too many failed attempts. This verification code has been locked. Please request a new code."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Check OTP match
+        if not otp_record.check_otp(otp):
+            otp_record.attempts += 1
+            if otp_record.attempts >= 5:
+                otp_record.is_used = True
+            otp_record.save(update_fields=['attempts', 'is_used'])
+            remaining = max(0, 5 - otp_record.attempts)
+            if remaining == 0:
+                return Response(
+                    {"success": False, "message": "Too many failed attempts. This verification code has been locked. Please request a new code."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            return Response(
+                {"success": False, "message": f"Invalid verification code. {remaining} attempt(s) remaining."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # OTP is valid! Issue single-use reset_token valid for 10 minutes
+        reset_token = secrets.token_urlsafe(32)
+        otp_record.reset_token = reset_token
+        otp_record.is_verified = True
+        otp_record.expires_at = timezone.now() + timedelta(minutes=10)
+        otp_record.save(update_fields=['reset_token', 'is_verified', 'expires_at'])
+
+        return Response(
+            {
+                "success": True,
+                "message": "Verification code verified successfully.",
+                "reset_token": reset_token,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+@extend_schema(
+    tags=['Auth'],
+    request=ForgotPasswordResetSerializer,
+    responses={
+        200: ForgotPasswordResetResponseSerializer,
+        400: OpenApiResponse(description="Invalid/expired reset token or password validation error"),
+    },
+    description="Resets user password using the single-use reset_token. "
+                "Enforces password complexity requirements and immediately invalidates the reset token and all active sessions.",
+)
+class ForgotPasswordResetView(APIView):
+    permission_classes = [AllowAny]
+    throttle_scope = 'password_reset'
+    throttle_classes = [ScopedRateThrottle]
+
+    def post(self, request):
+        serializer = ForgotPasswordResetSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        reset_token = serializer.validated_data['reset_token']
+        new_password = serializer.validated_data['new_password']
+
+        otp_record = PasswordResetOTP.objects.filter(
+            reset_token=reset_token,
+            is_verified=True,
+            is_used=False,
+        ).select_related('user').first()
+
+        if not otp_record or otp_record.is_expired():
+            return Response(
+                {"success": False, "message": "Invalid or expired reset token. Please restart the password reset process."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user = otp_record.user
+        if not user or not user.is_active:
+            return Response(
+                {"success": False, "message": "Account is inactive or disabled."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Enforce Django password complexity validation
+        try:
+            validate_password(new_password, user=user)
+        except DjangoValidationError as exc:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Password validation failed.",
+                    "errors": {"new_password": list(exc.messages)},
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Atomic password update and token invalidation
+        with transaction.atomic():
+            user.set_password(new_password)
+            user.save()
+
+            # Mark this OTP record as used (single-use protection)
+            otp_record.is_used = True
+            otp_record.save(update_fields=['is_used'])
+
+            # Invalidate any other outstanding OTPs for this user
+            PasswordResetOTP.objects.filter(user=user, is_used=False).update(is_used=True)
+
+        return Response(
+            {
+                "success": True,
+                "message": "Password has been reset successfully. Please log in with your new password.",
+            },
+            status=status.HTTP_200_OK,
+        )
+

@@ -411,9 +411,11 @@ class InvoiceService:
 
         # Line Items
         pdf.setFont("Helvetica", 9)
-        for item in invoice.items.filter(is_active=True):
+        for item in invoice.items.filter(is_active=True).select_related("product", "batch"):
             prod_name = item.product.name if item.product else "Item"
-            pdf.drawString(55, y, prod_name[:32])
+            if item.batch:
+                prod_name = f"{prod_name} (B:{item.batch.batch_number} Exp:{item.batch.expiry_date})"
+            pdf.drawString(55, y, prod_name[:36])
             pdf.drawString(250, y, str(item.quantity))
             pdf.drawString(300, y, str(item.unit_price))
             pdf.drawString(370, y, str(item.discount_amount))
@@ -539,6 +541,14 @@ class InvoiceItemService:
 
             line_total = (quantity * unit_price) - discount_amount + tax_amount
             data["line_total"] = line_total
+
+            if product.tracking_type == "BATCH_EXPIRY" and not batch:
+                raise DjangoValidationError(f"Batch selection is required for batch-tracked product '{product.name}'.")
+
+            if batch and batch.is_expired:
+                raise DjangoValidationError(
+                    f"Batch {batch.batch_number} has expired on {batch.expiry_date} and cannot be sold."
+                )
 
             # Deduct stock via single source of truth
             record_stock_movement(

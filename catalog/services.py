@@ -1,3 +1,4 @@
+import datetime
 from decimal import Decimal
 from django.db import transaction
 from rest_framework.exceptions import ValidationError
@@ -80,6 +81,14 @@ class ProductService:
         elif tracking_type == ProductTrackingType.BATCH_EXPIRY:
             if not expiry_date:
                 raise ValidationError({"initial_stock": {"expiry_date": "Expiry date is required for BATCH_EXPIRY tracking products."}})
+
+            today = datetime.date.today()
+            if expiry_date <= today:
+                raise ValidationError({"initial_stock": {"expiry_date": "Expiry date must be in the future."}})
+            if manufacture_date and manufacture_date > today:
+                raise ValidationError({"initial_stock": {"manufacture_date": "Manufacturing date cannot be in the future."}})
+            if manufacture_date and manufacture_date >= expiry_date:
+                raise ValidationError({"initial_stock": {"manufacture_date": "Manufacturing date must be before expiry date."}})
 
             if not batch_number:
                 batch_number = generate_sequential_code(Batch, "batch_number", "BAT")

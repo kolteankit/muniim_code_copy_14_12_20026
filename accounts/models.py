@@ -51,3 +51,37 @@ class LoginAttempt(models.Model):
     def __str__(self):
         status = "SUCCESS" if self.is_success else "FAILED"
         return f"{self.email} - {status} @ {self.attempted_at}"
+
+
+class PasswordResetOTP(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='password_reset_otps')
+    otp_hash = models.CharField(max_length=128)
+    reset_token = models.CharField(max_length=64, blank=True, null=True, db_index=True)
+    is_verified = models.BooleanField(default=False)
+    is_used = models.BooleanField(default=False)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    expires_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['user', '-created_at']),
+            models.Index(fields=['reset_token']),
+        ]
+
+    def set_otp(self, raw_otp: str):
+        from django.contrib.auth.hashers import make_password
+        self.otp_hash = make_password(raw_otp)
+
+    def check_otp(self, raw_otp: str) -> bool:
+        from django.contrib.auth.hashers import check_password
+        return check_password(raw_otp, self.otp_hash)
+
+    def is_expired(self) -> bool:
+        from django.utils import timezone
+        return timezone.now() > self.expires_at
+
+    def __str__(self):
+        return f"OTP for {self.user.email} (verified={self.is_verified}, used={self.is_used})"
