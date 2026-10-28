@@ -422,3 +422,16 @@ class PrescriptionSerializer(serializers.ModelSerializer):
             if business_id and str(value.business_id) != str(business_id):
                 raise serializers.ValidationError("Invoice does not belong to your business.")
         return value
+
+
+class BatchWriteOffSerializer(serializers.Serializer):
+    quantity = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        help_text="Quantity to write off. If omitted, disposes all remaining batch stock."
+    )
+    reason = serializers.CharField(
+        required=False,
+        default="Expired stock write-off / disposal",
+        help_text="Audit remark or reason for disposal."
+    )

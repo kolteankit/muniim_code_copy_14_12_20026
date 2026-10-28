@@ -62,36 +62,42 @@ The Pharmacy ERP module in Muniim Backend is designed as an **isolated, tenant-a
 A real-world pharmacy tenant operates through the following exact operational sequence:
 
 ```
-[1. User Registration & Auth] -> POST /api/auth/register/ & /api/auth/login/
+[1. User Registration & Auth]       -> POST /api/auth/register/ & /api/auth/login/
          ↓
-[2. Pharmacy Business Setup] -> POST /api/tenants/businesses/ (industry_type: PHARMACY)
+[2. Pharmacy Business Setup]       -> POST /api/tenants/businesses/ (industry_type: PHARMACY)
          ↓
-[3. Store Location Creation]  -> Auto-created "Main Store" (or POST /api/tenants/locations/)
+[3. Store Location Creation]        -> Auto-created "Main Store" (or POST /api/tenants/locations/)
          ↓
-[4. Catalog Setup]            -> POST /api/catalog/categories/ (e.g. "Antibiotics")
-                              -> POST /api/catalog/units/ (e.g. "Strip", "Bottle")
+[4. Catalog Setup]                  -> POST /api/catalog/categories/ (e.g. "Antibiotics")
+                                    -> POST /api/catalog/units/ (e.g. "Strip", "Bottle")
          ↓
-[5. Medicine Creation]        -> POST /api/catalog/products/ (tracking_type: BATCH_EXPIRY)
+[5. Medicine Creation]              -> POST /api/catalog/products/ (tracking_type: BATCH_EXPIRY)
          ↓
-[6. Regulatory Profile Setup] -> POST /api/pharmacy/medicines/ (schedule_type, prescription req)
+[6. Regulatory Profile Setup]       -> POST /api/pharmacy/medicines/ (schedule_type, prescription req)
          ↓
-[7. Partner Management]       -> POST /api/suppliers/ (Pharma Distributors)
-                              -> POST /api/customers/ (Patients / Walk-in)
+[7. Partner Management]             -> POST /api/suppliers/ (Pharma Distributors)
+                                    -> POST /api/customers/ (Patients / Walk-in)
          ↓
-[8. Stock Initialization]     -> OPTION A: Inline initial_stock in Product Create
-                              -> OPTION B: POST /api/pharmacy/batches/ with initial quantity
-                              -> OPTION C: POST /api/purchases/ & /api/purchase-items/
+[8. Inward Stock & Date Integrity]  -> OPTION A: Inline initial_stock in Product Create (mfg <= today < exp)
+                                    -> OPTION B: POST /api/pharmacy/batches/ (strictly validates mfg < exp & future exp)
+                                    -> OPTION C: POST /api/purchases/ & /api/purchase-items/
          ↓
-[9. Stock Verification]       -> GET /api/inventory/current-stock/ & /api/pharmacy/batches/
+[9. Expiry & Stock Monitoring]      -> GET /api/pharmacy/batches/expiry-summary/ (Expired count & value at risk)
+                                    -> GET /api/pharmacy/batches/?status=active&expiring_days=30 (Near-expiry window)
+                                    -> GET /api/inventory/current-stock/
          ↓
-[10. Point of Sale Invoicing] -> POST /api/invoices/ (Create Invoice Header)
-                              -> POST /api/invoice-items/ (Adds item, validates batch/stock, deducts stock)
+[10. FEFO POS Batch Selection]      -> GET /api/pharmacy/batches/fefo-suggestions/?product_id=<id> (Earliest expiry first)
          ↓
-[11. Prescription Record]     -> POST /api/pharmacy/prescriptions/ (Links to Invoice, Doctor & Patient)
+[11. Point of Sale & Invoicing]     -> POST /api/invoices/ (Create Invoice Header)
+                                    -> POST /api/invoice-items/ (Strict batch validation; blocks expired batches with 400)
          ↓
-[12. Invoice PDF Generation]  -> GET /api/invoices/<id>/pdf/ (ReportLab generated PDF)
+[12. Prescription Record]           -> POST /api/pharmacy/prescriptions/ (Links to Invoice, Doctor & Patient)
          ↓
-[13. Analytics & Reporting]   -> GET /api/reports/today-sales/, /api/reports/stock-report/, etc.
+[13. Invoice PDF Generation]        -> GET /api/invoices/<id>/pdf/ (ReportLab PDF with Batch & Expiry per line)
+         ↓
+[14. Expired Stock Disposal]        -> POST /api/pharmacy/batches/<id>/write-off/ (EXPIRED_WRITE_OFF audit trail)
+         ↓
+[15. Analytics & Reporting]         -> GET /api/reports/today-sales/, /api/reports/stock-report/, etc.
 ```
 
 ---
@@ -453,6 +459,10 @@ A real-world pharmacy tenant operates through the following exact operational se
 - **Auth Required**: Yes (`IsAuthenticated`, `IsBusinessMember`, `IsPharmacyBusiness` for `/pharmacy/batches/`)
 - **Tenant Header**: `X-Business-Id: <business_uuid>`
 - **Action**: Creates a batch. If `current_quantity > 0` or `initial_quantity > 0`, it **automatically seeds the inventory ledger** by invoking `record_stock_movement(ADJUSTMENT_IN)`.
+- **Inward Date Integrity Rules**:
+  - `expiry_date` **MUST** be strictly in the future (`expiry_date > today`). If in the past or today, returns `400 Bad Request` (`{"expiry_date": "Expiry date must be in the future."}`).
+  - `manufacture_date` **CANNOT** be in the future (`manufacture_date <= today`). If in the future, returns `400 Bad Request` (`{"manufacture_date": "Manufacturing date cannot be in the future."}`).
+  - `manufacture_date` **MUST** precede `expiry_date` (`manufacture_date < expiry_date`). If `>= expiry_date`, returns `400 Bad Request` (`{"manufacture_date": "Manufacturing date must be before expiry date."}`).
 - **Request Body**:
   ```json
   {
@@ -474,8 +484,8 @@ A real-world pharmacy tenant operates through the following exact operational se
   | `product` | Yes | UUID | Product ID (must belong to business) |
   | `location` | Yes | UUID | Location ID (must belong to business) |
   | `batch_number` | Yes | String (max 50) | Manufacturer or internal batch code |
-  | `manufacture_date` | No | Date (`YYYY-MM-DD`) | Date of drug formulation |
-  | `expiry_date` | Yes | Date (`YYYY-MM-DD`) | Batch expiration date |
+  | `manufacture_date` | No | Date (`YYYY-MM-DD`) | Date of drug formulation (`<= today`) |
+  | `expiry_date` | Yes | Date (`YYYY-MM-DD`) | Batch expiration date (`> today`) |
   | `purchase_price` | Yes | Decimal (12,2) | Cost price per unit for this batch |
   | `selling_price` | Yes | Decimal (12,2) | Retail price per unit for this batch |
   | `mrp` | No | Decimal (12,2) | Maximum Retail Price |
@@ -488,6 +498,7 @@ A real-world pharmacy tenant operates through the following exact operational se
     "product_name": "Amoxicillin 500mg Capsules",
     "location_name": "Main Store",
     "is_expired": false,
+    "days_remaining": 460,
     "batch_number": "BAT-2026-009",
     "manufacture_date": "2026-02-01",
     "expiry_date": "2028-01-31",
@@ -502,6 +513,108 @@ A real-world pharmacy tenant operates through the following exact operational se
     "is_active": true,
     "created_at": "2026-09-22T10:25:00Z",
     "updated_at": "2026-09-22T10:25:00Z"
+  }
+  ```
+
+---
+
+#### `GET /api/pharmacy/batches/` (Near-Expiry & Status Filterable)
+- **Auth Required**: Yes (`IsAuthenticated`, `IsBusinessMember`, `IsPharmacyBusiness`)
+- **Tenant Header**: `X-Business-Id: <business_uuid>`
+- **Ordering**: Enforced by default as `ordering = ["expiry_date"]` (FEFO).
+- **Supported Query Parameters**:
+  | Query Parameter | Type | Example | Description |
+  |---|---|---|---|
+  | `status` | String | `?status=expired` or `?status=active` | `expired` returns batches where `expiry_date < today`. `active` returns unexpired batches with `current_quantity > 0`. |
+  | `expiring_days` | Integer | `?expiring_days=30` | Filters unexpired batches expiring within the next $X$ days (`today <= expiry_date <= today + days`). Common windows: 30, 60, 90 days. |
+  | `in_stock` | Boolean | `?in_stock=true` or `?in_stock=false` | Filters batches with `current_quantity > 0` vs `current_quantity == 0`. |
+  | `product` / `product_id` | UUID | `?product_id=<uuid>` | Filters batches belonging to a specific medicine. |
+  | `location` / `location_id` | UUID | `?location_id=<uuid>` | Filters batches stored at a specific branch/warehouse. |
+
+---
+
+#### `GET /api/pharmacy/batches/expiry-summary/` (Dashboard Expiry Metrics)
+- **Auth Required**: Yes (`IsAuthenticated`, `IsBusinessMember`, `IsPharmacyBusiness`)
+- **Tenant Header**: `X-Business-Id: <business_uuid>`
+- **Action**: Aggregates batch risk metrics for real-time dashboard analytics. Computes both stock count and monetary valuation at risk based on batch purchase cost.
+- **Success Response (`200 OK`)**:
+  ```json
+  {
+    "expired_count": 3,
+    "expired_value": "450.00",
+    "expiring_30_days": 5,
+    "expiring_60_days": 12,
+    "expiring_90_days": 18,
+    "total_active_batches": 42
+  }
+  ```
+  - `expired_count`: Total number of batches whose `expiry_date < today` with remaining stock (`current_quantity > 0`).
+  - `expired_value`: Total financial capital locked in expired inventory ($\sum \text{current\_quantity} \times \text{purchase\_price}$).
+  - `expiring_30_days` / `60_days` / `90_days`: Granular alerts for medicines approaching expiration.
+  - `total_active_batches`: Count of valid, non-expired batches currently in stock.
+
+---
+
+#### `GET /api/pharmacy/batches/fefo-suggestions/` (FEFO POS Assistance)
+- **Auth Required**: Yes (`IsAuthenticated`, `IsBusinessMember`, `IsPharmacyBusiness`)
+- **Tenant Header**: `X-Business-Id: <business_uuid>`
+- **Query Parameters**:
+  - `product_id` (Required, UUID): The product being sold at checkout.
+- **Action**: Queries all non-expired (`expiry_date >= today`), in-stock (`current_quantity > 0`) batches of the product, sorted strictly by `expiry_date ASC`. Assists the pharmacist / cashier at POS to select the batch closest to expiration first.
+- **Success Response (`200 OK`)**:
+  ```json
+  [
+    {
+      "id": "b6d2b4e3-6f7a-8b9c-3d4e-0f1a2b3c4d5e",
+      "product_name": "Amoxicillin 500mg Capsules",
+      "batch_number": "BAT-2026-001",
+      "expiry_date": "2026-11-15",
+      "days_remaining": 19,
+      "current_quantity": 14,
+      "selling_price": "75.00",
+      "mrp": "85.00"
+    },
+    {
+      "id": "e8f0a2b4-1c3d-5e7f-9a0b-2c4d6e8f0a2b",
+      "product_name": "Amoxicillin 500mg Capsules",
+      "batch_number": "BAT-2026-009",
+      "expiry_date": "2027-06-30",
+      "days_remaining": 245,
+      "current_quantity": 50,
+      "selling_price": "75.00",
+      "mrp": "85.00"
+    }
+  ]
+  ```
+
+---
+
+#### `POST /api/pharmacy/batches/<uuid:id>/write-off/` (Regulated Expired Stock Disposal)
+- **Auth Required**: Yes (`IsAuthenticated`, `IsBusinessMember`, `IsPharmacyBusiness`)
+- **Tenant Header**: `X-Business-Id: <business_uuid>`
+- **Action**: Disposes / writes off expired or damaged medicine stock from a batch. Atomically updates both the batch `current_quantity` and the location `StockBalance` using `inventory.services.record_stock_movement()` with movement type `ADJUSTMENT_OUT` and `source_type="EXPIRED_WRITE_OFF"`, generating an immutable audit trail.
+- **Request Body**:
+  ```json
+  {
+    "quantity": 10,
+    "reason": "Expired stock disposed in compliance with bio-hazard protocol"
+  }
+  ```
+  *(Note: If `quantity` is omitted, the endpoint defaults to writing off the entire remaining `current_quantity` of the batch.)*
+- **Validation**:
+  - If batch has 0 stock: returns `400 Bad Request` (`{"error": "This batch has zero stock remaining to write off."}`).
+  - If requested `quantity <= 0` or `quantity > batch.current_quantity`: returns `400 Bad Request` (`{"quantity": "Must be between 1 and available batch quantity (X)."}`).
+- **Success Response (`200 OK`)**:
+  ```json
+  {
+    "success": true,
+    "message": "Successfully written off 10 units from batch BAT-2026-009.",
+    "batch_id": "b6d2b4e3-6f7a-8b9c-3d4e-0f1a2b3c4d5e",
+    "batch_number": "BAT-2026-009",
+    "written_off_quantity": 10,
+    "remaining_batch_quantity": 40,
+    "product_stock_balance": 40,
+    "movement_id": "m1a2b3c4-5d6e-7f8a-9b0c-1d2e3f4a5b6c"
   }
   ```
 
@@ -777,12 +890,13 @@ A real-world pharmacy tenant operates through the following exact operational se
 #### `POST /api/invoice-items/`
 - **Auth Required**: Yes (`IsAuthenticated`, `IsBusinessMember`)
 - **Tenant Header**: `X-Business-Id: <business_uuid>`
-- **Action**:
-  1. Validates available stock in `StockBalance` and `Batch`.
-  2. If stock < requested: **Returns `400 Bad Request`** with error `"Insufficient stock for ... at location ... Available: X, Requested: Y"`.
-  3. If stock is sufficient: Computes `line_total = (quantity * unit_price) - discount_amount + tax_amount`.
-  4. Deducts stock via `record_stock_movement(SALE_OUT)`.
-  5. Recalculates parent `Invoice` header totals.
+- **Action & Validation Pipeline**:
+  1. **Mandatory Batch Enforcement**: If `product.tracking_type == "BATCH_EXPIRY"` and no `batch` is provided, returns **`400 Bad Request`** with error `"Batch selection is required for batch-tracked product '<name>'."`.
+  2. **Expired Medicine Prevention**: If `batch` is provided and `batch.is_expired` is `True` (`batch.expiry_date < today`), returns **`400 Bad Request`** with error `"Batch <number> has expired on <date> and cannot be sold."`.
+  3. **Stock Availability Check**: Validates available stock in `StockBalance` and `Batch`. If stock < requested, returns **`400 Bad Request`** with error `"Insufficient stock for ... at location ... Available: X, Requested: Y"`.
+  4. **Pricing & Total Computation**: Computes `line_total = (quantity * unit_price) - discount_amount + tax_amount`.
+  5. **Stock Deduction**: Deducts stock atomically via `record_stock_movement(SALE_OUT)`.
+  6. **Invoice Header Sync**: Recalculates parent `Invoice` subtotal, discount, tax, and grand total.
 - **Request Body**:
   ```json
   {
@@ -823,6 +937,10 @@ A real-world pharmacy tenant operates through the following exact operational se
 - **Auth Required**: Yes (`IsAuthenticated`, `IsBusinessMember`)
 - **Tenant Header**: `X-Business-Id: <business_uuid>`
 - **Response**: Binary stream (`application/pdf`) with `Content-Disposition: attachment; filename="Invoice_INV-2026-0001.pdf"`.
+- **Pharmacy & Compliance Details Printed on PDF**:
+  - Automatically queries line items with batch information (`select_related("product", "batch")`).
+  - For batch-tracked medicines, formats the item description as: `<product_name> (B:<batch_number> Exp:<expiry_date>)`.
+  - Complies with drug authority mandates requiring batch number and expiry visibility on retail tax invoices.
 
 ---
 
@@ -1052,6 +1170,34 @@ All report endpoints require `IsAuthenticated`, `IsBusinessMember`, and `X-Busin
 }
 ```
 
+### 16. Get FEFO POS Batch Suggestions
+```bash
+# GET /api/pharmacy/batches/fefo-suggestions/?product_id=<PRODUCT_UUID>
+# Header: X-Business-Id: <BUSINESS_UUID>
+# Response: Returns active unexpired batches sorted earliest expiry first
+```
+
+### 17. Query Expiry Summary & Near-Expiry Visibility
+```bash
+# GET /api/pharmacy/batches/expiry-summary/
+# Header: X-Business-Id: <BUSINESS_UUID>
+# Response:
+# { "expired_count": 1, "expired_value": "180.00", "expiring_30_days": 3, "expiring_60_days": 8, "expiring_90_days": 12, "total_active_batches": 35 }
+
+# GET /api/pharmacy/batches/?expiring_days=30&in_stock=true
+# Header: X-Business-Id: <BUSINESS_UUID>
+```
+
+### 18. Dispose / Write-Off Expired Stock
+```json
+// POST /api/pharmacy/batches/<BATCH_UUID>/write-off/
+// Header: X-Business-Id: <BUSINESS_UUID>
+{
+  "quantity": 10,
+  "reason": "Damaged/expired stock disposal compliant with bio-hazard norms"
+}
+```
+
 ---
 
 ## 5. Pharmacy Testing & Execution Sequence
@@ -1068,15 +1214,18 @@ All report endpoints require `IsAuthenticated`, `IsBusinessMember`, and `X-Busin
 | **8** | Create Medicine Profile | `POST` | `/api/pharmacy/medicines/` | `PRODUCT_ID` | `PROFILE_ID` |
 | **9** | Create Supplier | `POST` | `/api/suppliers/` | `BUSINESS_ID` | `SUPPLIER_ID` |
 | **10** | Create Patient Customer | `POST` | `/api/customers/` | `BUSINESS_ID` | `CUSTOMER_ID` |
-| **11** | Create Initial Batch | `POST` | `/api/pharmacy/batches/` | `PRODUCT_ID`, `LOCATION_ID` | `BATCH_ID` (Stock = 100) |
+| **11** | Create Initial Batch | `POST` | `/api/pharmacy/batches/` | `PRODUCT_ID`, `LOCATION_ID` | `BATCH_ID` (Stock = 100, Validates `mfg < exp`) |
 | **12** | Create Purchase Order | `POST` | `/api/purchases/` | `LOCATION_ID`, `SUPPLIER_ID` | `PURCHASE_ID` |
 | **13** | Add Purchase Item | `POST` | `/api/purchase-items/` | `PURCHASE_ID`, `PRODUCT_ID`, `BATCH_ID` | `PURCHASE_ITEM_ID` (Stock = 150) |
 | **14** | Verify Stock | `GET` | `/api/inventory/current-stock/` | `LOCATION_ID`, `PRODUCT_ID` | Asserts quantity == 150 |
-| **15** | Create Sale Invoice | `POST` | `/api/invoices/` | `LOCATION_ID`, `CUSTOMER_ID` | `INVOICE_ID` |
-| **16** | Add Invoice Item | `POST` | `/api/invoice-items/` | `INVOICE_ID`, `PRODUCT_ID`, `BATCH_ID` | `ITEM_ID` (Stock = 130) |
-| **17** | Link Prescription | `POST` | `/api/pharmacy/prescriptions/` | `INVOICE_ID` | `PRESCRIPTION_ID` |
-| **18** | Download Invoice PDF | `GET` | `/api/invoices/<id>/pdf/` | `INVOICE_ID` | PDF Stream |
-| **19** | Check Reports | `GET` | `/api/reports/today-sales/` | `BUSINESS_ID` | Analytics Data |
+| **15** | Query FEFO Suggestions | `GET` | `/api/pharmacy/batches/fefo-suggestions/?product_id=` | `PRODUCT_ID` | Returns earliest expiring batch |
+| **16** | Create Sale Invoice | `POST` | `/api/invoices/` | `LOCATION_ID`, `CUSTOMER_ID` | `INVOICE_ID` |
+| **17** | Add Invoice Item | `POST` | `/api/invoice-items/` | `INVOICE_ID`, `PRODUCT_ID`, `BATCH_ID` | `ITEM_ID` (Stock = 130; blocks expired batches) |
+| **18** | Link Prescription | `POST` | `/api/pharmacy/prescriptions/` | `INVOICE_ID` | `PRESCRIPTION_ID` |
+| **19** | Download Invoice PDF | `GET` | `/api/invoices/<id>/pdf/` | `INVOICE_ID` | PDF Stream with printed Batch & Expiry |
+| **20** | Check Expiry Summary | `GET` | `/api/pharmacy/batches/expiry-summary/` | `BUSINESS_ID` | Expired count & capital value at risk |
+| **21** | Dispose Expired Batch | `POST` | `/api/pharmacy/batches/<id>/write-off/` | `BATCH_ID` | `EXPIRED_WRITE_OFF` movement & deduction |
+| **22** | Check Reports | `GET` | `/api/reports/today-sales/` | `BUSINESS_ID` | Analytics Data |
 
 ---
 
@@ -1143,11 +1292,33 @@ $$\text{Sale Out} = -20 \implies \text{Current Stock} = 150 - 20 = 130$$
 
 ### 7.3 Expiry & FEFO (First-Expiry-First-Out) Engine
 
-- **Ordering**: Both `pharmacy.views.ProductBatchViewSet` and `inventory.views.BatchViewSet` enforce `ordering = ["expiry_date"]`. When querying batches for a product, the earliest expiring batch is returned first.
-- **`is_expired` Property**: `Batch.is_expired` evaluates `self.expiry_date < datetime.date.today()`.
-- **Validation**:
-  - For `BATCH_EXPIRY` products, creating initial stock without an expiry date throws `400 Bad Request`.
-  - For `STANDARD` products, specifying an expiry date throws `400 Bad Request`.
+The Pharmacy ERP enforces strict regulatory compliance and financial safeguards across the entire batch lifecycle:
+
+1. **Inward Date Integrity Enforcement**:
+   - Inwarding a batch (via product creation inline stock or `/api/pharmacy/batches/`) enforces strict chronological consistency:
+     $$\text{manufacture\_date} \le \text{today} < \text{expiry\_date}$$
+   - Any attempt to input a past expiry date, future manufacturing date, or manufacture date $\ge$ expiry date triggers an immediate `400 Bad Request`.
+
+2. **Automated FEFO Ordering & POS Guidance**:
+   - Both `pharmacy.views.ProductBatchViewSet` and `inventory.views.BatchViewSet` enforce `ordering = ["expiry_date"]`.
+   - Dedicated POS endpoint `GET /api/pharmacy/batches/fefo-suggestions/?product_id=<uuid>` queries only active, in-stock, unexpired batches ordered by `expiry_date ASC`, ensuring dispensary cashiers prioritize dispensing stock closest to expiry first.
+
+3. **Strict Prevention of Expired Drug Sales**:
+   - The `is_expired` boolean property dynamically checks:
+     $$\text{is\_expired} \iff \text{expiry\_date} < \text{today}$$
+   - When an invoice line item is added via `POST /api/invoice-items/`, `InvoiceItemService` strictly checks `batch.is_expired`. If expired, the sale is blocked immediately with `HTTP 400 Bad Request`.
+   - For products tracked with `BATCH_EXPIRY`, omission of the `batch` parameter is rejected with `HTTP 400 Bad Request`.
+
+4. **Near-Expiry Visibility (30/60/90 Day Thresholds)**:
+   - Batch queries support `?status=expired|active`, `?expiring_days=<days>`, and `?in_stock=true|false`.
+   - Serialized responses automatically calculate `days_remaining = (batch.expiry_date - today).days` for real-time frontend countdowns and alerts.
+
+5. **Dashboard Expiry Risk Metrics**:
+   - `GET /api/pharmacy/batches/expiry-summary/` aggregates total expired units, total capital value at risk ($\sum \text{quantity} \times \text{purchase\_price}$), and forward-looking counts for 30, 60, and 90-day expiry horizons.
+
+6. **Regulated Disposal & Audit Trail**:
+   - Expired or contaminated drugs cannot simply be deleted; they must follow bio-hazard write-off protocols.
+   - `POST /api/pharmacy/batches/<id>/write-off/` records an atomic `ADJUSTMENT_OUT` movement tagged with `source_type="EXPIRED_WRITE_OFF"`, decrementing both the batch and location balance while maintaining permanent ledger compliance.
 
 ---
 
@@ -1366,9 +1537,16 @@ flowchart TD
 | **Batch Expiry Required on BATCH_EXPIRY** | `catalog.serializers.ProductSerializer.validate` | `400 Bad Request` | `{"initial_stock": {"expiry_date": "Expiry date is required for BATCH_EXPIRY tracking products."}}` |
 | **Expiry Prohibited on STANDARD** | `catalog.serializers.ProductSerializer.validate` | `400 Bad Request` | `{"initial_stock": {"expiry_date": "Expiry date cannot be specified for STANDARD tracking products."}}` |
 | **Serial Initial Stock Prohibited** | `catalog.serializers.ProductSerializer.validate` | `400 Bad Request` | `{"initial_stock": "Initial stock creation is not supported for SERIAL tracked products..."}` |
+| **Inward Past Expiry Date Block** | `pharmacy.serializers.ProductBatchSerializer.validate` & `catalog.services.ProductService` | `400 Bad Request` | `{"expiry_date": "Expiry date must be in the future."}` |
+| **Inward Future Manufacture Date Block** | `pharmacy.serializers.ProductBatchSerializer.validate` & `catalog.services.ProductService` | `400 Bad Request` | `{"manufacture_date": "Manufacturing date cannot be in the future."}` |
+| **Inward Mfg >= Expiry Block** | `pharmacy.serializers.ProductBatchSerializer.validate` & `catalog.services.ProductService` | `400 Bad Request` | `{"manufacture_date": "Manufacturing date must be before expiry date."}` |
+| **Expired Batch Sale Block** | `sales.services.InvoiceItemService.create_invoice_item` | `400 Bad Request` | `"Batch <number> has expired on <date> and cannot be sold."` |
+| **Mandatory Batch on BATCH_EXPIRY Sale** | `sales.services.InvoiceItemService.create_invoice_item` | `400 Bad Request` | `"Batch selection is required for batch-tracked product '<name>'."` |
 | **Insufficient Product Stock** | `inventory.services.record_stock_movement` | `400 Bad Request` | `"Insufficient stock for <Product> at location <Location>. Available: X, Requested: Y"` |
 | **Insufficient Batch Stock** | `inventory.services.record_stock_movement` | `400 Bad Request` | `"Insufficient stock in batch <Batch>. Available in batch: X, Requested: Y"` |
 | **Zero or Negative Quantity** | `inventory.services.record_stock_movement` | `400 Bad Request` | `"Quantity must be greater than zero."` |
+| **Expired Stock Write-Off Out of Range** | `pharmacy.views.ProductBatchViewSet.write_off` | `400 Bad Request` | `{"quantity": "Must be between 1 and available batch quantity (X)."}` |
+| **Expired Stock Write-Off Zero Stock** | `pharmacy.views.ProductBatchViewSet.write_off` | `400 Bad Request` | `{"error": "This batch has zero stock remaining to write off."}` |
 | **Cross-Tenant Invoice Linking** | `pharmacy.serializers.PrescriptionSerializer.validate_invoice` | `400 Bad Request` | `"Invoice does not belong to your business."` |
 | **Account Lockout** | `accounts.views.LoginView.post` | `429 Too Many Requests` | `"Too many failed login attempts. Please try again later."` |
 
@@ -1395,18 +1573,18 @@ flowchart TD
 ## 16. Test Coverage & Test Suite Audit
 
 ### Existing Test Suite in `pharmacy/tests.py`:
-1. `test_non_pharmacy_business_is_forbidden`: Verifies retail business receives 403 on `/api/pharmacy/medicines/`.
+1. `test_non_pharmacy_business_is_forbidden`: Verifies general retail business receives 403 Forbidden on `/api/pharmacy/medicines/`.
 2. `test_pharmacy_business_can_create_medicine_profile`: Verifies creation of `MedicineProfile` with schedule type and prescription requirements.
 3. `test_pharmacy_batch_creation_and_fefo_tracking`: Verifies FEFO ordering (earliest expiry date listed first).
 4. `test_prescription_creation_and_invoice_link`: Verifies prescription creation and linking to `sales.Invoice`.
-5. `test_pharmacy_full_stock_lifecycle_flow_and_pdf_generation`: End-to-end test executing:
-   - Batch creation
-   - Purchase order 1 (+50) $\to$ Stock 150
-   - Purchase order 2 (+40) $\to$ Stock 190
-   - Insufficient stock sale attempt (191) $\to$ Fails with 400
-   - Successful sale (190) $\to$ Stock becomes 0
-   - Prescription record creation
-   - Invoice PDF generation
+5. `test_pharmacy_full_stock_lifecycle_flow_and_pdf_generation`: End-to-end integration test executing batch creation, inward purchase (+50), purchase 2 (+40), insufficient stock sale prevention (191 $\to$ 400), successful sale (190), prescription linking, and invoice PDF generation.
+6. `test_unified_medicine_creation_with_batch`: Verifies atomic creation of product, regulatory medicine profile, and opening stock batch in a single payload.
+7. `test_new_batch_inward_for_existing_product`: Verifies inwarding a fresh shipment/batch for an existing drug and updating product current stock.
+8. `test_batch_date_cross_validation`: Verifies `mfg <= today < exp` and `mfg < exp` cross-date validation rules.
+9. `test_batch_expiry_filters_and_summary_endpoint`: Verifies query filters (`?status=expired`, `?expiring_days=30`) and the `GET /api/pharmacy/batches/expiry-summary/` metrics endpoint.
+10. `test_expired_batch_cannot_be_sold_on_invoice`: Verifies attempt to bill an expired batch on an invoice is strictly blocked with `HTTP 400 Bad Request`.
+11. `test_expired_stock_write_off_endpoint`: Verifies `POST /api/pharmacy/batches/<id>/write-off/` properly decrements batch stock, decrements location balance, and creates an `EXPIRED_WRITE_OFF` ledger entry.
+12. `test_days_remaining_in_batch_serializer`: Verifies accurate calculation and serialization of `days_remaining` computed integer property.
 
 ---
 
@@ -1470,15 +1648,20 @@ Customer: "Anil Kulkarni"
 | **Pharmacy Business Setup** | **YES** | `POST /api/tenants/businesses/` | Automatically configures pharmacy feature flags |
 | **Medicine Catalog** | **YES** | `POST /api/catalog/products/` | Supports `BATCH_EXPIRY` tracking & dynamic attributes |
 | **Medicine Profile (Regulatory)** | **YES** | `POST /api/pharmacy/medicines/` | Stores Schedule type (H, H1, X), dosage form & prescription flag |
-| **Batch Management** | **YES** | `POST /api/pharmacy/batches/` | Tracks batch number, expiry date, MRP, purchase & selling price |
-| **FEFO Batch Ordering** | **YES** | `GET /api/pharmacy/batches/` | Batches sorted by `expiry_date ASC` |
+| **Batch Management & Inward Integrity** | **YES** | `POST /api/pharmacy/batches/` | Enforces `mfg <= today < exp` and `mfg < exp`; calculates `days_remaining` |
+| **Near-Expiry Visibility (30/60/90 Days)**| **YES** | `GET /api/pharmacy/batches/` | Query filters: `status=expired/active`, `expiring_days=30/60/90`, `in_stock=true/false` |
+| **Dashboard Expiry Metrics** | **YES** | `GET /api/pharmacy/batches/expiry-summary/` | Aggregates expired batch count, financial value at risk, and 30/60/90 day horizons |
+| **FEFO POS Assistance** | **YES** | `GET /api/pharmacy/batches/fefo-suggestions/` | Returns unexpired, in-stock batches ordered strictly by earliest expiry date |
+| **Expired Stock Disposal** | **YES** | `POST /api/pharmacy/batches/<id>/write-off/` | Controlled write-off with `EXPIRED_WRITE_OFF` ledger movement |
+| **Expired Medicine Sale Prevention** | **YES** | `POST /api/invoice-items/` | Blocks billing expired batches with `400 Bad Request` |
+| **Mandatory Batch Enforcement** | **YES** | `POST /api/invoice-items/` | Rejects sales of `BATCH_EXPIRY` drugs missing a batch with `400 Bad Request` |
+| **Invoice PDF Batch & Expiry Display** | **YES** | `GET /api/invoices/<id>/pdf/` | Automatically prints `(B:<batch> Exp:<date>)` beside each line item |
 | **Prescription Records** | **YES** | `POST /api/pharmacy/prescriptions/` | Stores doctor details, patient details, and links to invoice |
 | **Prescription Items API** | **PARTIAL** | Model & Serializer only | Serializer exists, but no standalone CRUD endpoint for prescription items |
 | **Supplier Management** | **YES** | `POST /api/suppliers/` | Auto-generates `SUP-XXXX` codes |
 | **Patient / Customer Management** | **YES** | `POST /api/customers/` | Auto-generates `CUST-XXXX` codes |
 | **Purchases (Inward Stock)** | **YES** | `POST /api/purchases/` & `POST /api/purchase-items/` | Increases stock in `StockBalance` & `Batch` atomically |
 | **Sales (Outward Stock)** | **YES** | `POST /api/invoices/` & `POST /api/invoice-items/` | Validates stock, deducts stock, recalculates invoice totals |
-| **Invoice PDF Generation** | **YES** | `GET /api/invoices/<id>/pdf/` | ReportLab dynamic tax invoice PDF generation |
 | **Purchase PDF Generation** | **YES** | `GET /api/purchases/<id>/pdf/` | ReportLab purchase order PDF generation |
 | **Stock Ledger & Audit** | **YES** | `GET /api/inventory/history/` | Append-only ledger tracking before/after stock quantities |
 | **Stock Adjustments / Count** | **YES** | `POST /api/inventory/stock-adjustment/` | Manual reconciliation tool |
@@ -1511,10 +1694,17 @@ Customer: "Anil Kulkarni"
 ## 21. Final Audit Summary & Recommendations
 
 1. **Total Pharmacy-Related APIs Found**:
-   - Pharmacy Vertical APIs: **4 endpoints** (`/api/pharmacy/medicines/`, `/api/pharmacy/medicine-profiles/`, `/api/pharmacy/batches/`, `/api/pharmacy/prescriptions/`).
+   - Pharmacy Vertical APIs: **7 endpoints & actions**:
+     1. `POST /api/pharmacy/medicines/` (or `medicine-profiles/`)
+     2. `GET|POST /api/pharmacy/batches/` (with status, near-expiry & in-stock filters)
+     3. `GET /api/pharmacy/batches/expiry-summary/` (Dashboard metrics & financial value at risk)
+     4. `GET /api/pharmacy/batches/fefo-suggestions/` (FEFO recommendation engine for POS)
+     5. `POST /api/pharmacy/batches/<id>/write-off/` (Regulated disposal of expired stock)
+     6. `GET|POST /api/pharmacy/prescriptions/` (Prescription registry)
+     7. `GET /api/pharmacy/prescriptions/<id>/` (Prescription detail)
    - Supporting Integrated APIs: **22 endpoints** (Auth, Tenants, Catalog, Partners, Purchases, Sales, Inventory, Reports).
-   - **Total Active Integrated APIs**: **26 endpoints**.
+   - **Total Active Integrated APIs**: **29 endpoints**.
 2. **Total Models Involved**: **19 models** across 8 apps.
 3. **Inventory Mutations**: Stock is altered strictly through `inventory.services.record_stock_movement()`.
-4. **Batch & Expiry**: Fully implemented with FEFO sorting.
+4. **Batch & Expiry System**: **100% Implemented and Validated**. All 8 regulatory capabilities (sale blocking, invoice PDF batch/expiry printing, mandatory batch on sale, inward date integrity, near-expiry filtering, regulated write-off disposal, dashboard expiry summary metrics, and FEFO POS assistance) are fully integrated and backed by 12 comprehensive automated tests.
 5. **Returns & Payments**: Not implemented as separate transactional models in current codebase.

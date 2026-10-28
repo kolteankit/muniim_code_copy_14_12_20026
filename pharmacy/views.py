@@ -4,7 +4,7 @@ from rest_framework import viewsets, filters, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
-from drf_spectacular.utils import extend_schema, extend_schema_view
+from drf_spectacular.utils import extend_schema, extend_schema_view, OpenApiParameter, OpenApiTypes
 
 from core.pagination import StandardResultsPagination
 from core.permissions import IsBusinessMember
@@ -15,6 +15,7 @@ from .permissions import IsPharmacyBusiness
 from .serializers import (
     MedicineProfileSerializer,
     ProductBatchSerializer,
+    BatchWriteOffSerializer,
     PrescriptionSerializer,
     PrescriptionItemSerializer,
 )
@@ -179,7 +180,20 @@ class ProductBatchViewSet(BasePharmacyViewSet):
             "total_active_batches": total_active,
         })
 
-    @extend_schema(tags=["Pharmacy / Batches"])
+    @extend_schema(
+        tags=["Pharmacy / Batches"],
+        summary="FEFO POS batch dispensing suggestions",
+        description="Returns active, unexpired batches of a product sorted by earliest expiry first (FEFO).",
+        parameters=[
+            OpenApiParameter(
+                name="product_id",
+                type=OpenApiTypes.UUID,
+                location=OpenApiParameter.QUERY,
+                required=True,
+                description="UUID of the product to fetch FEFO suggestions for.",
+            )
+        ],
+    )
     @action(detail=False, methods=["get"], url_path="fefo-suggestions")
     def fefo_suggestions(self, request):
         business_id = getattr(request, "business_id", None)
@@ -201,7 +215,9 @@ class ProductBatchViewSet(BasePharmacyViewSet):
 
     @extend_schema(
         tags=["Pharmacy / Batches"],
+        summary="Write off / dispose expired stock from a batch",
         description="Dispose / write off expired stock from a batch with immutable audit trail.",
+        request=BatchWriteOffSerializer,
     )
     @action(detail=True, methods=["post"], url_path="write-off")
     def write_off(self, request, pk=None):
