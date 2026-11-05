@@ -183,33 +183,66 @@ class ProductBatchViewSet(BasePharmacyViewSet):
     @extend_schema(
         tags=["Pharmacy / Batches"],
         summary="FEFO POS batch dispensing suggestions",
-        description="Returns active, unexpired batches of a product sorted by earliest expiry first (FEFO).",
+        description="Returns active in-stock batches expiring within the specified window (default 15 days across all products, or all unexpired batches when queried for a specific product), sorted by earliest expiry first (FEFO).",
         parameters=[
+            OpenApiParameter(
+                name="days",
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Number of days within which batches are expiring. Defaults to 15 when scanning all products.",
+            ),
             OpenApiParameter(
                 name="product_id",
                 type=OpenApiTypes.UUID,
                 location=OpenApiParameter.QUERY,
-                required=True,
-                description="UUID of the product to fetch FEFO suggestions for.",
-            )
+                required=False,
+                description="Optional product UUID to filter suggestions for a single product.",
+            ),
+            OpenApiParameter(
+                name="location_id",
+                type=OpenApiTypes.UUID,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Optional location UUID to filter suggestions for a specific location.",
+            ),
         ],
     )
     @action(detail=False, methods=["get"], url_path="fefo-suggestions")
     def fefo_suggestions(self, request):
         business_id = getattr(request, "business_id", None)
-        product_id = request.query_params.get("product_id")
-        if not product_id:
-            return Response({"error": "product_id query parameter is required"}, status=status.HTTP_400_BAD_REQUEST)
-
         today = datetime.date.today()
-        batches = ProductBatch.objects.filter(
+
+        qs = ProductBatch.objects.filter(
             business_id=business_id,
-            product_id=product_id,
             is_active=True,
+            product__is_active=True,
+            location__is_active=True,
             expiry_date__gte=today,
             current_quantity__gt=0,
-        ).select_related("product", "location").order_by("expiry_date")
+        ).select_related("product", "location")
 
+        days_param = request.query_params.get("days")
+        product_id = request.query_params.get("product_id")
+
+        if days_param is not None:
+            try:
+                days = int(days_param)
+            except (ValueError, TypeError):
+                days = 15
+            qs = qs.filter(expiry_date__lte=today + datetime.timedelta(days=days))
+        elif not product_id:
+            # Default to 15-day window when reviewing expiring batches across all products
+            qs = qs.filter(expiry_date__lte=today + datetime.timedelta(days=15))
+
+        if product_id:
+            qs = qs.filter(product_id=product_id)
+
+        location_id = request.query_params.get("location_id")
+        if location_id:
+            qs = qs.filter(location_id=location_id)
+
+        batches = qs.order_by("expiry_date")
         serializer = self.get_serializer(batches, many=True)
         return Response(serializer.data)
 

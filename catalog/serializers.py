@@ -129,6 +129,20 @@ class ProductSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("A product with this SKU already exists in this business.")
         return value
 
+    def validate_barcode(self, value):
+        if not value:
+            return None
+        request = self.context.get("request")
+        business_id = getattr(request, "business_id", None) if request else None
+        qs = Product.objects.filter(barcode=value, is_active=True)
+        if business_id:
+            qs = qs.filter(business_id=business_id)
+        if self.instance:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError("A product with this barcode already exists in this business.")
+        return value
+
     def validate(self, attrs):
         initial_stock = attrs.get("initial_stock")
         if initial_stock:

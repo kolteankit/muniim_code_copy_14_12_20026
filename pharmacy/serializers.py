@@ -211,7 +211,7 @@ class MedicineProfileSerializer(serializers.ModelSerializer):
                 business_id=business_id,
                 name=name,
                 sku=sku or "",
-                barcode=barcode,
+                barcode=barcode or None,
                 category=category,
                 unit=unit,
                 purchase_price=purchase_price,

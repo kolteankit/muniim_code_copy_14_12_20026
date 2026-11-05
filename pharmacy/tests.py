@@ -567,3 +567,88 @@ class PharmacyTests(TestCase):
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(resp.data["days_remaining"], 45)
 
+
+    def test_fefo_suggestions_defaults_to_15_days_and_all_products(self):
+        today = datetime.date.today()
+        # Medicine 2
+        med2 = Product.objects.create(
+            business=self.pharma_biz,
+            name="Ibuprofen 400mg",
+            sku="IBU-400",
+            category=self.category,
+            unit=self.unit,
+            purchase_price=Decimal("20.00"),
+            selling_price=Decimal("40.00"),
+        )
+        # Batch 1: Expiring in 5 days (Med 1)
+        b1 = ProductBatch.objects.create(
+            business=self.pharma_biz,
+            product=self.medicine_product,
+            location=self.pharma_loc,
+            batch_number="BAT-EXP-05-DAYS",
+            expiry_date=today + datetime.timedelta(days=5),
+            purchase_price=Decimal("15.00"),
+            selling_price=Decimal("30.00"),
+            initial_quantity=10,
+            current_quantity=10,
+        )
+        # Batch 2: Expiring in 12 days (Med 2)
+        b2 = ProductBatch.objects.create(
+            business=self.pharma_biz,
+            product=med2,
+            location=self.pharma_loc,
+            batch_number="BAT-EXP-12-DAYS",
+            expiry_date=today + datetime.timedelta(days=12),
+            purchase_price=Decimal("20.00"),
+            selling_price=Decimal("40.00"),
+            initial_quantity=25,
+            current_quantity=25,
+        )
+        # Batch 3: Expiring in 40 days (Med 1 - outside 15-day window)
+        b3 = ProductBatch.objects.create(
+            business=self.pharma_biz,
+            product=self.medicine_product,
+            location=self.pharma_loc,
+            batch_number="BAT-EXP-40-DAYS",
+            expiry_date=today + datetime.timedelta(days=40),
+            purchase_price=Decimal("15.00"),
+            selling_price=Decimal("30.00"),
+            initial_quantity=50,
+            current_quantity=50,
+        )
+
+        # 1. Hit FEFO suggestions without any product_id -> Default 15-day window across all products
+        resp = self.client_pharma.get(
+            "/api/pharmacy/batches/fefo-suggestions/",
+            HTTP_X_BUSINESS_ID=str(self.pharma_biz.id),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        batch_numbers = [item["batch_number"] for item in resp.data]
+        self.assertEqual(batch_numbers, ["BAT-EXP-05-DAYS", "BAT-EXP-12-DAYS"])
+
+        # 2. Query with custom ?days=60 -> Includes the 40-day batch
+        resp_60 = self.client_pharma.get(
+            "/api/pharmacy/batches/fefo-suggestions/?days=60",
+            HTTP_X_BUSINESS_ID=str(self.pharma_biz.id),
+        )
+        self.assertEqual(resp_60.status_code, status.HTTP_200_OK)
+        numbers_60 = [item["batch_number"] for item in resp_60.data]
+        self.assertIn("BAT-EXP-40-DAYS", numbers_60)
+
+        # 3. Query with optional ?product_id= filter
+        resp_prod = self.client_pharma.get(
+            f"/api/pharmacy/batches/fefo-suggestions/?product_id={med2.id}",
+            HTTP_X_BUSINESS_ID=str(self.pharma_biz.id),
+        )
+        self.assertEqual(resp_prod.status_code, status.HTTP_200_OK)
+        numbers_prod = [item["batch_number"] for item in resp_prod.data]
+        self.assertEqual(numbers_prod, ["BAT-EXP-12-DAYS"])
+
+        # 4. Query with optional ?product_id= for self.medicine_product returns both 5-day and 40-day batches
+        resp_med1 = self.client_pharma.get(
+            f"/api/pharmacy/batches/fefo-suggestions/?product_id={self.medicine_product.id}",
+            HTTP_X_BUSINESS_ID=str(self.pharma_biz.id),
+        )
+        self.assertEqual(resp_med1.status_code, status.HTTP_200_OK)
+        numbers_med1 = [item["batch_number"] for item in resp_med1.data]
+        self.assertEqual(numbers_med1, ["BAT-EXP-05-DAYS", "BAT-EXP-40-DAYS"])

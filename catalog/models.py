@@ -91,6 +91,8 @@ class Product(TenantModel):
     def save(self, *args, **kwargs):
         if not self.sku:
             self.sku = generate_sequential_code(Product, "sku", "PRD")
+        if not self.barcode:
+            self.barcode = None
         super().save(*args, **kwargs)
         if not self.is_active:
             self.stock_balances.filter(is_active=True).update(is_active=False, quantity=0)
@@ -137,4 +139,4 @@ class Product(TenantModel):
         return "IN_STOCK"
 
     def __str__(self):
-        return f"{self.name} ({self.sku})"
+        return f"{self.name} ({self.sku})"
