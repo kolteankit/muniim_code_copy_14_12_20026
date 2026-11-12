@@ -147,7 +147,12 @@ class ProductViewSet(BaseTenantViewSet):
 
         return qs
 
+    def perform_create(self, serializer):
+        from subscriptions.guards import SubscriptionGuard
+        SubscriptionGuard.check_product_limit(self.request.business_id)
+        super().perform_create(serializer)
+
     def perform_destroy(self, instance):
         instance.soft_delete(user=self.request.user)
 
-
+

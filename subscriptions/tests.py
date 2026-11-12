@@ -1,0 +1,545 @@
+import hmac
+import hashlib
+from decimal import Decimal
+from datetime import timedelta
+from django.utils import timezone
+from rest_framework.test import APITestCase
+from rest_framework import status
+from unittest.mock import patch
+
+from accounts.models import User
+from tenants.models import Business, BusinessMember, MemberRole, Location, LocationType, IndustryType
+from platform_admin.models import Plan, Subscription, SubscriptionStatus, BillingInterval
+from catalog.models import Category, Unit, Product
+from sales.models import Invoice
+from subscriptions.guards import SubscriptionGuard
+from subscriptions.models import (
+    PlanDurationPricing,
+    DurationType,
+    DiscountCoupon,
+    DiscountType,
+    PaymentTransaction,
+    PaymentStatus,
+)
+from subscriptions.services import RazorpayService, BillingService
+
+
+class SubscriptionModelTests(APITestCase):
+    def setUp(self):
+        self.plan = Plan.objects.create(
+            code="starter_test",
+            name="Starter Test",
+            price_amount=Decimal("399.00"),
+            billing_interval=BillingInterval.MONTHLY,
+            status="ACTIVE",
+        )
+        self.pricing_1y = PlanDurationPricing.objects.create(
+            plan=self.plan,
+            duration_type=DurationType.ONE_YEAR,
+            duration_months=12,
+            upfront_price=Decimal("3999.00"),
+            badge_text="Recommended",
+        )
+
+    def test_effective_monthly_and_savings_calculation(self):
+        # Base total for 12 months at ₹399/mo = ₹4,788
+        # Upfront price = ₹3,999
+        # Savings = ₹4,788 - ₹3,999 = ₹789
+        self.assertEqual(self.pricing_1y.effective_monthly_price, Decimal("333.25"))
+        self.assertEqual(self.pricing_1y.base_total_price, Decimal("4788.00"))
+        self.assertEqual(self.pricing_1y.savings_amount, Decimal("789.00"))
+        self.assertAlmostEqual(self.pricing_1y.savings_percentage, 16.5, places=1)
+
+    def test_coupon_percentage_calculation_and_cap(self):
+        coupon = DiscountCoupon.objects.create(
+            code="TEST20",
+            discount_type=DiscountType.PERCENTAGE,
+            discount_value=Decimal("20.00"),
+            min_order_value=Decimal("1000.00"),
+            max_discount_amount=Decimal("500.00"),
+            valid_from=timezone.now() - timedelta(days=1),
+            valid_to=timezone.now() + timedelta(days=10),
+            max_uses=10,
+        )
+        is_valid, _ = coupon.is_valid_for(self.plan, Decimal("3999.00"))
+        self.assertTrue(is_valid)
+
+        # 20% of ₹3999 is ₹799.80, but capped at ₹500
+        discount = coupon.calculate_discount(Decimal("3999.00"))
+        self.assertEqual(discount, Decimal("500.00"))
+
+    def test_coupon_flat_calculation(self):
+        coupon = DiscountCoupon.objects.create(
+            code="FLAT200",
+            discount_type=DiscountType.FLAT,
+            discount_value=Decimal("200.00"),
+            min_order_value=Decimal("500.00"),
+            valid_from=timezone.now() - timedelta(days=1),
+            valid_to=timezone.now() + timedelta(days=10),
+        )
+        discount = coupon.calculate_discount(Decimal("1099.00"))
+        self.assertEqual(discount, Decimal("200.00"))
+
+
+class RazorpayServiceTests(APITestCase):
+    @patch("subscriptions.services.config")
+    def test_verify_signature_success(self, mock_config):
+        mock_config.side_effect = lambda k, default="": "test_secret_123" if k == "KEY_SECRET" else "test_key_id"
+        order_id = "order_12345"
+        payment_id = "pay_67890"
+
+        # Generate correct signature
+        msg = f"{order_id}|{payment_id}".encode("utf-8")
+        correct_sig = hmac.new("test_secret_123".encode("utf-8"), msg, hashlib.sha256).hexdigest()
+
+        is_valid = RazorpayService.verify_signature(order_id, payment_id, correct_sig)
+        self.assertTrue(is_valid)
+
+    @patch("subscriptions.services.config")
+    def test_verify_signature_tampered_fails(self, mock_config):
+        mock_config.side_effect = lambda k, default="": "test_secret_123" if k == "KEY_SECRET" else "test_key_id"
+        is_valid = RazorpayService.verify_signature("order_12345", "pay_67890", "fake_signature_tampered")
+        self.assertFalse(is_valid)
+
+
+class BillingAPITests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email="pharma.owner@medicos.com",
+            name="Pharma Owner",
+            password="SecurePassword123!",
+            role="staff",
+        )
+        self.business = Business.objects.create(
+            owner=self.user,
+            name="Apex Pharmacy",
+            industry_type=IndustryType.PHARMACY,
+        )
+        self.member = BusinessMember.objects.create(
+            business=self.business,
+            user=self.user,
+            role=MemberRole.OWNER,
+            is_active=True,
+        )
+        self.plan = Plan.objects.create(
+            code="growth",
+            name="Growth",
+            price_amount=Decimal("799.00"),
+            billing_interval=BillingInterval.MONTHLY,
+            status="ACTIVE",
+            sort_order=2,
+            limits={"max_businesses": 3, "max_branches": 3, "max_staff": 3},
+        )
+        self.pricing = PlanDurationPricing.objects.create(
+            plan=self.plan,
+            duration_type=DurationType.ONE_YEAR,
+            duration_months=12,
+            upfront_price=Decimal("7499.00"),
+            badge_text="Recommended",
+            is_active=True,
+        )
+        self.client.force_authenticate(user=self.user)
+
+    def test_public_plans_list_api(self):
+        resp = self.client.get("/api/billing/plans/")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertTrue(resp.data["success"])
+        self.assertGreaterEqual(len(resp.data["data"]), 1)
+        plan_data = resp.data["data"][0]
+        self.assertEqual(plan_data["code"], "growth")
+        self.assertEqual(len(plan_data["duration_pricings"]), 1)
+        self.assertEqual(Decimal(str(plan_data["duration_pricings"][0]["upfront_price"])), Decimal("7499.00"))
+
+    def test_validate_coupon_api(self):
+        coupon = DiscountCoupon.objects.create(
+            code="SPECIAL10",
+            discount_type=DiscountType.PERCENTAGE,
+            discount_value=Decimal("10.00"),
+            valid_from=timezone.now() - timedelta(days=1),
+            valid_to=timezone.now() + timedelta(days=10),
+            is_active=True,
+        )
+        resp = self.client.post("/api/billing/validate-coupon/", {
+            "pricing_id": str(self.pricing.id),
+            "coupon_code": "SPECIAL10",
+        })
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        # 10% of 7499 = 749.90, final = 6749.10
+        self.assertEqual(Decimal(str(resp.data["data"]["discount_amount"])), Decimal("749.90"))
+        self.assertEqual(Decimal(str(resp.data["data"]["final_amount"])), Decimal("6749.10"))
+
+    @patch("subscriptions.services.RazorpayService.create_order")
+    @patch("subscriptions.views.config")
+    def test_create_razorpay_order_api(self, mock_config, mock_create_order):
+        mock_config.side_effect = lambda k, default="": "rzp_test_public_key" if k == "KEY_ID" else "rzp_test_secret"
+        mock_create_order.return_value = {
+            "id": "order_MockRazorpay123",
+            "amount": 749900,
+            "currency": "INR",
+            "status": "created",
+        }
+
+        resp = self.client.post(
+            "/api/billing/create-order/",
+            {"pricing_id": str(self.pricing.id)},
+            HTTP_X_BUSINESS_ID=str(self.business.id),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(resp.data["data"]["razorpay_order_id"], "order_MockRazorpay123")
+        self.assertEqual(resp.data["data"]["key_id"], "rzp_test_public_key")
+        self.assertEqual(Decimal(str(resp.data["data"]["amount"])), Decimal("7499.00"))
+
+        # Verify transaction logged in DB
+        tx = PaymentTransaction.objects.filter(razorpay_order_id="order_MockRazorpay123").first()
+        self.assertIsNotNone(tx)
+        self.assertEqual(tx.status, PaymentStatus.INITIATED)
+
+    def test_full_discount_coupon_activates_immediately(self):
+        DiscountCoupon.objects.create(
+            code="FREE100",
+            discount_type=DiscountType.PERCENTAGE,
+            discount_value=Decimal("100.00"),
+            valid_from=timezone.now() - timedelta(days=1),
+            valid_to=timezone.now() + timedelta(days=10),
+            is_active=True,
+        )
+        resp = self.client.post(
+            "/api/billing/create-order/",
+            {
+                "pricing_id": str(self.pricing.id),
+                "coupon_code": "FREE100",
+            },
+            HTTP_X_BUSINESS_ID=str(self.business.id),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(resp.data["data"]["is_free"])
+
+        # Check subscription is immediately active
+        sub = Subscription.objects.get(business=self.business)
+        self.assertEqual(sub.status, SubscriptionStatus.ACTIVE)
+        self.assertEqual(sub.plan, self.plan)
+
+    @patch("subscriptions.services.RazorpayService.verify_signature")
+    def test_verify_payment_and_activate_subscription(self, mock_verify):
+        mock_verify.return_value = True
+
+        tx = PaymentTransaction.objects.create(
+            business=self.business,
+            pricing=self.pricing,
+            razorpay_order_id="order_Verify123",
+            subtotal_amount=Decimal("7499.00"),
+            final_amount=Decimal("7499.00"),
+            status=PaymentStatus.INITIATED,
+        )
+
+        resp = self.client.post(
+            "/api/billing/verify-payment/",
+            {
+                "razorpay_order_id": "order_Verify123",
+                "razorpay_payment_id": "pay_Success987",
+                "razorpay_signature": "mock_valid_signature_hash",
+            },
+            HTTP_X_BUSINESS_ID=str(self.business.id),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertTrue(resp.data["success"])
+
+        # Check transaction marked SUCCESS
+        tx.refresh_from_db()
+        self.assertEqual(tx.status, PaymentStatus.SUCCESS)
+        self.assertEqual(tx.razorpay_payment_id, "pay_Success987")
+
+        # Check Subscription active
+        sub = Subscription.objects.get(business=self.business)
+        self.assertEqual(sub.status, SubscriptionStatus.ACTIVE)
+        self.assertEqual(sub.plan, self.plan)
+        self.assertIsNotNone(sub.current_period_end)
+
+    def test_my_subscription_api(self):
+        Subscription.objects.create(
+            business=self.business,
+            plan=self.plan,
+            status=SubscriptionStatus.ACTIVE,
+            current_period_start=timezone.now(),
+            current_period_end=timezone.now() + timedelta(days=365),
+        )
+        resp = self.client.get(
+            "/api/billing/my-subscription/",
+            HTTP_X_BUSINESS_ID=str(self.business.id),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data["data"]["status"], "ACTIVE")
+        self.assertEqual(resp.data["data"]["plan_code"], "growth")
+        self.assertGreaterEqual(resp.data["data"]["days_remaining"], 364)
+
+
+class SubscriptionGuardTests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email="guard.owner@test.com",
+            name="Guard Owner",
+            password="SecurePassword123!",
+            role="staff",
+        )
+        self.staff_user1 = User.objects.create_user(
+            email="staff1@test.com",
+            name="Staff One",
+            password="SecurePassword123!",
+        )
+        self.staff_user2 = User.objects.create_user(
+            email="staff2@test.com",
+            name="Staff Two",
+            password="SecurePassword123!",
+        )
+        self.business = Business.objects.create(
+            owner=self.user,
+            name="Guard Pharmacy",
+            industry_type=IndustryType.PHARMACY,
+        )
+        self.member = BusinessMember.objects.create(
+            business=self.business,
+            user=self.user,
+            role=MemberRole.OWNER,
+            is_active=True,
+        )
+        self.location = Location.objects.create(
+            business=self.business,
+            name="Main Store",
+            type=LocationType.STORE,
+            is_default=True,
+            is_active=True,
+        )
+
+        self.starter_plan = Plan.objects.create(
+            code="starter_guard",
+            name="Starter Guard",
+            price_amount=Decimal("399.00"),
+            status="ACTIVE",
+            limits={
+                "max_businesses": 1,
+                "max_branches": 1,
+                "max_staff": 2,
+                "max_products": 2,
+                "max_invoices_per_month": 2,
+                "analytics_retention_days": 30,
+            },
+            entitlements={
+                "top_selling_products": False,
+            },
+        )
+        self.growth_plan = Plan.objects.create(
+            code="growth_guard",
+            name="Growth Guard",
+            price_amount=Decimal("799.00"),
+            status="ACTIVE",
+            limits={
+                "max_businesses": 3,
+                "max_branches": 3,
+                "max_staff": 5,
+                "max_products": 100,
+                "max_invoices_per_month": 100,
+                "analytics_retention_days": 90,
+            },
+            entitlements={
+                "top_selling_products": True,
+            },
+        )
+        self.business_plan = Plan.objects.create(
+            code="business_guard",
+            name="Business Guard",
+            price_amount=Decimal("1499.00"),
+            status="ACTIVE",
+            limits={
+                "max_businesses": 10,
+                "max_branches": 10,
+                "max_staff": 20,
+                "max_products": 1000,
+                "max_invoices_per_month": 1000,
+                "analytics_retention_days": 9999,
+            },
+            entitlements={
+                "top_selling_products": True,
+            },
+        )
+
+        self.sub = Subscription.objects.create(
+            business=self.business,
+            plan=self.starter_plan,
+            status=SubscriptionStatus.ACTIVE,
+            current_period_start=timezone.now(),
+            current_period_end=timezone.now() + timedelta(days=30),
+        )
+
+        self.client.force_authenticate(user=self.user)
+
+    def test_starter_branch_limit_enforced_and_growth_allowed(self):
+        # Starter plan max_branches = 1. Main Store already exists.
+        resp = self.client.post(
+            "/api/tenants/locations/",
+            {"name": "Second Branch", "type": "STORE"},
+            HTTP_X_BUSINESS_ID=str(self.business.id),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertIn("branch(es)", resp.data.get("detail", str(resp.data)))
+
+        # Upgrade to Growth plan (max_branches = 3)
+        self.sub.plan = self.growth_plan
+        self.sub.save()
+
+        resp_ok = self.client.post(
+            "/api/tenants/locations/",
+            {"name": "Second Branch", "type": "STORE"},
+            HTTP_X_BUSINESS_ID=str(self.business.id),
+        )
+        self.assertEqual(resp_ok.status_code, status.HTTP_201_CREATED)
+
+    def test_starter_staff_limit_enforced(self):
+        # Starter plan max_staff = 2. Owner is 1. Adding 1 staff should succeed.
+        resp1 = self.client.post(
+            "/api/tenants/members/",
+            {"user": self.staff_user1.id, "role": "STAFF"},
+            HTTP_X_BUSINESS_ID=str(self.business.id),
+        )
+        self.assertEqual(resp1.status_code, status.HTTP_201_CREATED)
+
+        # Adding another staff (count = 3) exceeds max_staff of 2 -> 403 Forbidden
+        resp2 = self.client.post(
+            "/api/tenants/members/",
+            {"user": self.staff_user2.id, "role": "STAFF"},
+            HTTP_X_BUSINESS_ID=str(self.business.id),
+        )
+        self.assertEqual(resp2.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertIn("staff logins", resp2.data.get("detail", str(resp2.data)))
+
+    def test_business_limit_enforced(self):
+        # User owns 1 business with Starter plan (max_businesses = 1)
+        resp = self.client.post(
+            "/api/tenants/businesses/",
+            {"name": "Second Business", "industry_type": "PHARMACY"},
+        )
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertIn("limit of 1 business(es)", resp.data.get("detail", str(resp.data)))
+
+        # Upgrade plan to Growth (max_businesses = 3)
+        self.sub.plan = self.growth_plan
+        self.sub.save()
+
+        resp_ok = self.client.post(
+            "/api/tenants/businesses/",
+            {"name": "Second Business", "industry_type": "PHARMACY"},
+        )
+        self.assertEqual(resp_ok.status_code, status.HTTP_201_CREATED)
+
+    def test_product_limit_enforced(self):
+        # Starter plan max_products = 2
+        category = Category.objects.create(business=self.business, name="Medicines")
+        unit = Unit.objects.create(business=self.business, name="Tablet", short_name="TAB")
+
+        Product.objects.create(
+            business=self.business, name="Med A", sku="MED-A",
+            category=category, unit=unit, purchase_price=10, selling_price=20,
+        )
+        Product.objects.create(
+            business=self.business, name="Med B", sku="MED-B",
+            category=category, unit=unit, purchase_price=10, selling_price=20,
+        )
+
+        # 3rd product should be rejected
+        resp = self.client.post(
+            "/api/catalog/products/",
+            {
+                "name": "Med C",
+                "sku": "MED-C",
+                "category": str(category.id),
+                "unit": str(unit.id),
+                "purchase_price": "10.00",
+                "selling_price": "20.00",
+            },
+            HTTP_X_BUSINESS_ID=str(self.business.id),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertIn("products", resp.data.get("detail", str(resp.data)))
+
+    def test_monthly_invoice_limit_enforced(self):
+        # Starter plan max_invoices_per_month = 2
+        Invoice.objects.create(
+            business=self.business, location=self.location,
+            invoice_date=timezone.now().date(), total_amount=Decimal("100.00"),
+        )
+        Invoice.objects.create(
+            business=self.business, location=self.location,
+            invoice_date=timezone.now().date(), total_amount=Decimal("150.00"),
+        )
+
+        resp = self.client.post(
+            "/api/invoices/",
+            {
+                "location": str(self.location.id),
+                "invoice_date": str(timezone.now().date()),
+                "items": [],
+            },
+            HTTP_X_BUSINESS_ID=str(self.business.id),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertIn("monthly limit of 2 invoices", resp.data.get("detail", str(resp.data)))
+
+    def test_top_selling_products_feature_entitlement(self):
+        # Starter plan: top_selling_products entitlement is False -> 403 Forbidden
+        resp = self.client.get(
+            "/api/reports/top-selling-products/",
+            HTTP_X_BUSINESS_ID=str(self.business.id),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertIn("Top Selling Products", resp.data.get("detail", str(resp.data)))
+
+        # Growth plan: top_selling_products entitlement is True -> 200 OK
+        self.sub.plan = self.growth_plan
+        self.sub.save()
+
+        resp_ok = self.client.get(
+            "/api/reports/top-selling-products/",
+            HTTP_X_BUSINESS_ID=str(self.business.id),
+        )
+        self.assertEqual(resp_ok.status_code, status.HTTP_200_OK)
+
+    def test_expired_subscription_blocks_actions(self):
+        self.sub.status = SubscriptionStatus.EXPIRED
+        self.sub.save()
+
+        # Cannot add location
+        resp_loc = self.client.post(
+            "/api/tenants/locations/",
+            {"name": "New Loc", "type": "STORE"},
+            HTTP_X_BUSINESS_ID=str(self.business.id),
+        )
+        self.assertEqual(resp_loc.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertIn("subscription is inactive", resp_loc.data.get("detail", str(resp_loc.data)))
+
+        # Cannot create invoice
+        resp_inv = self.client.post(
+            "/api/invoices/",
+            {"location": str(self.location.id), "invoice_date": str(timezone.now().date()), "items": []},
+            HTTP_X_BUSINESS_ID=str(self.business.id),
+        )
+        self.assertEqual(resp_inv.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_analytics_cutoff_date_calculation(self):
+        # Starter: 30 days
+        self.sub.plan = self.starter_plan
+        self.sub.save()
+        cutoff_starter = SubscriptionGuard.get_analytics_cutoff_date(self.business.id)
+        self.assertEqual(cutoff_starter, (timezone.now() - timedelta(days=30)).date())
+
+        # Growth: 90 days
+        self.sub.plan = self.growth_plan
+        self.sub.save()
+        cutoff_growth = SubscriptionGuard.get_analytics_cutoff_date(self.business.id)
+        self.assertEqual(cutoff_growth, (timezone.now() - timedelta(days=90)).date())
+
+        # Business: Unlimited / Lifetime (None)
+        self.sub.plan = self.business_plan
+        self.sub.save()
+        cutoff_biz = SubscriptionGuard.get_analytics_cutoff_date(self.business.id)
+        self.assertIsNone(cutoff_biz)
+
+

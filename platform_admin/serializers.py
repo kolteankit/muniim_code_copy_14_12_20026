@@ -573,3 +573,57 @@ class PlanCreateUpdateSerializer(serializers.Serializer):
     limits = serializers.DictField(required=False, default=dict)
     entitlements = serializers.DictField(required=False, default=dict)
     description = serializers.CharField(required=False, allow_blank=True)
+
+
+class PlatformAdminCouponSerializer(serializers.ModelSerializer):
+    applicable_plan_codes = serializers.SerializerMethodField()
+    is_expired = serializers.SerializerMethodField()
+
+    class Meta:
+        from subscriptions.models import DiscountCoupon
+        model = DiscountCoupon
+        fields = [
+            'id', 'code', 'description', 'discount_type', 'discount_value',
+            'min_order_value', 'max_discount_amount', 'valid_from', 'valid_to',
+            'max_uses', 'used_count', 'applicable_plans', 'applicable_plan_codes',
+            'is_active', 'is_expired', 'created_at', 'updated_at'
+        ]
+        read_only_fields = ['id', 'used_count', 'created_at', 'updated_at']
+
+    @extend_schema_field(serializers.ListField(child=serializers.CharField()))
+    def get_applicable_plan_codes(self, obj):
+        return list(obj.applicable_plans.values_list('code', flat=True))
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_is_expired(self, obj):
+        from django.utils import timezone
+        return obj.valid_to < timezone.now()
+
+
+class PlatformAdminCouponCreateUpdateSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=50, required=True)
+    description = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+    discount_type = serializers.ChoiceField(choices=["PERCENTAGE", "FLAT"], default="PERCENTAGE")
+    discount_value = serializers.DecimalField(max_digits=10, decimal_places=2, required=True)
+    min_order_value = serializers.DecimalField(max_digits=10, decimal_places=2, required=False, default=0)
+    max_discount_amount = serializers.DecimalField(max_digits=10, decimal_places=2, required=False, allow_null=True)
+    valid_from = serializers.DateTimeField(required=False)
+    valid_to = serializers.DateTimeField(required=True)
+    max_uses = serializers.IntegerField(required=False, default=100, min_value=1)
+    is_active = serializers.BooleanField(required=False, default=True)
+    applicable_plan_ids = serializers.ListField(child=serializers.UUIDField(), required=False, default=list)
+
+    def validate_code(self, value):
+        return value.strip().upper()
+
+    def validate(self, data):
+        from django.utils import timezone
+        valid_from = data.get('valid_from') or timezone.now()
+        valid_to = data.get('valid_to')
+        if valid_to and valid_to <= valid_from:
+            raise serializers.ValidationError({"valid_to": "Expiration date must be after the start date."})
+        if data.get('discount_type') == 'PERCENTAGE':
+            val = data.get('discount_value')
+            if val is not None and (val <= 0 or val > 100):
+                raise serializers.ValidationError({"discount_value": "Percentage discount must be between 1 and 100."})
+        return data

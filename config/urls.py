@@ -49,6 +49,9 @@ urlpatterns = [
     # Pharmacy
     path("api/pharmacy/", include("pharmacy.urls")),
 
+    # Billing & Subscriptions
+    path("api/billing/", include("subscriptions.urls")),
+
     # Platform Control Center (Super Admin)
     path("api/platform-admin/", include("platform_admin.urls")),
 

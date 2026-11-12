@@ -85,6 +85,8 @@ class InvoiceService:
 
     @staticmethod
     def create_invoice(data, business_id, user=None):
+        from subscriptions.guards import SubscriptionGuard
+        SubscriptionGuard.check_monthly_invoice_limit(business_id)
         items_data = data.pop("items", None)
         with transaction.atomic():
             invoice = InvoiceRepository.create(data, business_id, user)

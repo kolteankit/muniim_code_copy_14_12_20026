@@ -500,7 +500,7 @@ class TenantFoundationTests(TestCase):
         self.assertFalse(apparel_biz.has_feature("has_prescriptions"))
 
         # 4. Create Electronics business with customized features
-        resp_elec = self.client_owner_a.post(
+        resp_elec = self.client_owner_b.post(
             "/api/tenants/businesses/",
             {
                 "name": "Gadget World",

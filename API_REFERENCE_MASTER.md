@@ -675,7 +675,7 @@ Base URL: `/api/platform-admin/`
 
 ---
 
-## 11. SaaS Plans & Subscriptions (6 APIs)
+## 11. SaaS Plans & Subscriptions (8 APIs)
 
 ### 11.1 List SaaS Plans
 `GET /api/platform-admin/plans/`
@@ -757,6 +757,56 @@ Base URL: `/api/platform-admin/`
 `GET /api/platform-admin/analytics/usage/`
 - **Permission:** `analytics.read`
 - **Response (200 OK):** Monthly Active Businesses (MAB), subscription MRR, invoice volume velocity, and trial-to-paid conversion rate.
+
+---
+
+### 11.7 List & Create Promo Coupons
+`GET /api/platform-admin/coupons/?is_active=true&search=SAVE`
+- **Permission:** `plans.read`
+- **Response (200 OK):** List of promo coupons with discount value, usage limits, redemptions, and expiry status.
+
+`POST /api/platform-admin/coupons/`
+- **Permission:** `plans.manage`
+- **Request Body:**
+```json
+{
+  "code": "FESTIVE25",
+  "description": "Diwali Festival 25% Off",
+  "discount_type": "PERCENTAGE",
+  "discount_value": 25.00,
+  "min_order_value": 1000.00,
+  "max_discount_amount": 750.00,
+  "valid_from": "2026-11-12T00:00:00Z",
+  "valid_to": "2026-12-31T23:59:59Z",
+  "max_uses": 200,
+  "is_active": true,
+  "applicable_plan_ids": ["uuid-of-growth-plan"]
+}
+```
+- **Response (201 Created):** Created coupon object.
+
+---
+
+### 11.8 Retrieve, Update & Delete Coupon
+`GET /api/platform-admin/coupons/{coupon_id}/`
+- **Permission:** `plans.read`
+- **Response (200 OK):** Detailed coupon object.
+
+`PATCH /api/platform-admin/coupons/{coupon_id}/`
+- **Permission:** `plans.manage`
+- **Request Body:** Partial update fields (`discount_value`, `max_uses`, `is_active`, `valid_to`, etc.).
+- **Response (200 OK):** Updated coupon object.
+
+`DELETE /api/platform-admin/coupons/{coupon_id}/`
+- **Permission:** `plans.manage`
+- **Response (200 OK):**
+```json
+{
+  "success": true,
+  "message": "Coupon 'FESTIVE25' deleted successfully."
+}
+```
+*(Note: If the coupon has already been redeemed by merchants, it is safely soft-deactivated `is_active=False` rather than hard deleted, preserving audit history).*
 
 ---
 

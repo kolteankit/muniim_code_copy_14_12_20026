@@ -72,6 +72,9 @@ SECURE_HSTS_SECONDS = config(
     cast=int
 )
 
+# Allow payment gateway popups (Razorpay 3DS / Netbanking)
+SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin-allow-popups"
+
 # Application definition
 
 INSTALLED_APPS = [
@@ -102,6 +105,7 @@ INSTALLED_APPS = [
     "tenants",
     "pharmacy",
     "platform_admin",
+    "subscriptions",
 ]
 
 MIDDLEWARE = [

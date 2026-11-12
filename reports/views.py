@@ -53,6 +53,8 @@ class TopSellingProductsReportAPIView(APIView):
     permission_classes = [IsAuthenticated, IsBusinessMember]
 
     def get(self, request):
+        from subscriptions.guards import SubscriptionGuard
+        SubscriptionGuard.check_feature_entitlement(request.business_id, "top_selling_products")
         report = ReportService.get_top_selling_products_report(business_id=request.business_id)
         serializer = TopSellingProductSerializer(report["products"], many=True)
         return Response({

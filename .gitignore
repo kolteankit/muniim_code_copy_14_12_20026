@@ -5,3 +5,6 @@ __pycache__/
 *.pyc
 staticfiles/
 media/
+*.log
+test_billing.html
+*.html.bak

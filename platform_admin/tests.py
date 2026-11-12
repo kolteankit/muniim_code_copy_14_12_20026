@@ -460,6 +460,57 @@ class PlatformAdminIntegrationTests(TestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["data"]["totals"]["businesses"], 1)
 
+    def test_platform_admin_coupon_crud_lifecycle(self):
+        self._auth_as_owner()
+
+        # 1. Create Coupon
+        payload = {
+            "code": "festive25",
+            "description": "Festive 25% discount",
+            "discount_type": "PERCENTAGE",
+            "discount_value": 25.00,
+            "min_order_value": 1000.00,
+            "max_discount_amount": 750.00,
+            "valid_to": (timezone.now() + timedelta(days=30)).isoformat(),
+            "max_uses": 50,
+            "is_active": True,
+        }
+        res_create = self.client.post("/api/platform-admin/coupons/", payload, format="json")
+        self.assertEqual(res_create.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res_create.data["data"]["code"], "FESTIVE25")
+        coupon_id = res_create.data["data"]["id"]
+
+        # Duplicate code should fail
+        res_dup = self.client.post("/api/platform-admin/coupons/", payload, format="json")
+        self.assertEqual(res_dup.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 2. List Coupons
+        res_list = self.client.get("/api/platform-admin/coupons/")
+        self.assertEqual(res_list.status_code, status.HTTP_200_OK)
+        self.assertTrue(len(res_list.data["data"]) >= 1)
+
+        # 3. Retrieve Single Coupon
+        res_get = self.client.get(f"/api/platform-admin/coupons/{coupon_id}/")
+        self.assertEqual(res_get.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_get.data["data"]["code"], "FESTIVE25")
+
+        # 4. Patch Coupon
+        res_patch = self.client.patch(f"/api/platform-admin/coupons/{coupon_id}/", {
+            "discount_value": 30.00,
+            "description": "Updated to 30% discount"
+        }, format="json")
+        self.assertEqual(res_patch.status_code, status.HTTP_200_OK)
+        self.assertEqual(float(res_patch.data["data"]["discount_value"]), 30.00)
+
+        # 5. Delete / Deactivate Coupon
+        res_del = self.client.delete(f"/api/platform-admin/coupons/{coupon_id}/")
+        self.assertEqual(res_del.status_code, status.HTTP_200_OK)
+
+        # 6. Verify security / unauthorized access
+        self.client.cookies.clear()
+        res_unauth = self.client.get("/api/platform-admin/coupons/")
+        self.assertEqual(res_unauth.status_code, status.HTTP_401_UNAUTHORIZED)
+
     # ============================================================
     # 12. Security & Core Business Logic Audit Tests (Issues 1 - 7)
     # ============================================================

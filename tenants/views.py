@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from drf_spectacular.utils import extend_schema, extend_schema_view, OpenApiResponse, OpenApiExample
 
 from core.permissions import IsBusinessMember
+from subscriptions.guards import SubscriptionGuard
 from .models import Business, BusinessMember, Location, MemberRole, LocationType
 from .serializers import (
     BusinessSerializer,
@@ -117,6 +118,7 @@ class BusinessViewSet(viewsets.ModelViewSet):
         ).distinct()
 
     def perform_create(self, serializer):
+        SubscriptionGuard.check_business_limit(self.request.user)
         with transaction.atomic():
             business = serializer.save(
                 owner=self.request.user,
@@ -135,6 +137,7 @@ class BusinessViewSet(viewsets.ModelViewSet):
                 is_default=True,
                 is_active=True,
             )
+            SubscriptionGuard.get_or_create_default_subscription(business)
 
     def destroy(self, request, *args, **kwargs):
         return Response(
@@ -178,6 +181,7 @@ class BusinessMemberViewSet(viewsets.ModelViewSet):
         return qs.select_related("user")
 
     def perform_create(self, serializer):
+        SubscriptionGuard.check_staff_limit(self.request.business_id)
         serializer.save(
             business_id=self.request.business_id,
             is_active=True,
@@ -217,6 +221,7 @@ class LocationViewSet(viewsets.ModelViewSet):
         )
 
     def perform_create(self, serializer):
+        SubscriptionGuard.check_branch_limit(self.request.business_id)
         serializer.save(
             business_id=self.request.business_id,
             is_active=True,

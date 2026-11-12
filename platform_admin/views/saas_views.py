@@ -10,13 +10,15 @@ from tenants.models import Business
 from catalog.models import Product
 from sales.models import Invoice
 from accounts.models import User
+from subscriptions.models import DiscountCoupon, DiscountType
 from ..models import (
     Plan, Subscription, SubscriptionStatus, PlanStatus,
     AuditCategory, AuditOutcome, RiskLevel
 )
 from ..serializers import (
     PlanSerializer, PlanCreateUpdateSerializer, SubscriptionSerializer,
-    SubscriptionAssignSerializer, ExtendTrialSerializer
+    SubscriptionAssignSerializer, ExtendTrialSerializer,
+    PlatformAdminCouponSerializer, PlatformAdminCouponCreateUpdateSerializer
 )
 from ..services.audit import AuditService
 from .base import PlatformAdminBaseView
@@ -296,4 +298,206 @@ class PlatformUsageAnalyticsView(PlatformAdminBaseView):
                 "plan_distribution": sub_counts,
                 "timestamp": timezone.now().isoformat(),
             }
+        }, status=status.HTTP_200_OK)
+
+
+class ListCreateCouponsView(PlatformAdminBaseView):
+    """
+    GET /api/platform-admin/coupons/ - List all discount coupons
+    POST /api/platform-admin/coupons/ - Create a new discount promo coupon
+    """
+    serializer_class = PlatformAdminCouponSerializer
+
+    def get_permissions(self):
+        if self.request.method == "POST":
+            return [IsPlatformAdminAuthenticated(), platform_permission_required("plans.manage")()]
+        return [IsPlatformAdminAuthenticated(), platform_permission_required("plans.read")()]
+
+    @extend_schema(
+        tags=["Platform Admin / SaaS Plans & Subscriptions"],
+        operation_id="platform_admin_coupons_list",
+        responses={200: PlatformAdminCouponSerializer(many=True)}
+    )
+    def get(self, request):
+        is_active = request.query_params.get("is_active")
+        search = request.query_params.get("search")
+
+        qs = DiscountCoupon.objects.prefetch_related("applicable_plans").order_by("-created_at")
+        if is_active is not None:
+            qs = qs.filter(is_active=is_active.lower() in ["true", "1"])
+        if search:
+            qs = qs.filter(code__icontains=search.strip())
+
+        serializer = PlatformAdminCouponSerializer(qs, many=True)
+        return Response({
+            "success": True,
+            "data": serializer.data
+        }, status=status.HTTP_200_OK)
+
+    @extend_schema(
+        tags=["Platform Admin / SaaS Plans & Subscriptions"],
+        operation_id="platform_admin_coupons_create",
+        request=PlatformAdminCouponCreateUpdateSerializer,
+        responses={201: PlatformAdminCouponSerializer}
+    )
+    def post(self, request):
+        serializer = PlatformAdminCouponCreateUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        plan_ids = data.pop("applicable_plan_ids", [])
+        code = data["code"]
+
+        if DiscountCoupon.objects.filter(code=code).exists():
+            return Response({
+                "success": False,
+                "message": f"Coupon code '{code}' already exists."
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        valid_from = data.get("valid_from") or timezone.now()
+
+        coupon = DiscountCoupon.objects.create(
+            code=code,
+            description=data.get("description", ""),
+            discount_type=data["discount_type"],
+            discount_value=data["discount_value"],
+            min_order_value=data.get("min_order_value", 0),
+            max_discount_amount=data.get("max_discount_amount"),
+            valid_from=valid_from,
+            valid_to=data["valid_to"],
+            max_uses=data.get("max_uses", 100),
+            is_active=data.get("is_active", True),
+        )
+
+        if plan_ids:
+            coupon.applicable_plans.set(plan_ids)
+
+        AuditService.log(
+            action="coupon.create",
+            category=AuditCategory.BILLING,
+            outcome=AuditOutcome.SUCCESS,
+            risk_level=RiskLevel.MEDIUM,
+            actor=request.admin,
+            target_type="DiscountCoupon",
+            target_id=str(coupon.id),
+            reason=f"Created promo coupon '{coupon.code}' ({coupon.discount_value} {coupon.discount_type})",
+            request=request
+        )
+
+        return Response({
+            "success": True,
+            "message": f"Coupon '{coupon.code}' created successfully.",
+            "data": PlatformAdminCouponSerializer(coupon).data
+        }, status=status.HTTP_201_CREATED)
+
+
+class CouponDetailView(PlatformAdminBaseView):
+    """
+    GET /api/platform-admin/coupons/<uuid:coupon_id>/ - Retrieve coupon details
+    PATCH /api/platform-admin/coupons/<uuid:coupon_id>/ - Update or toggle active/inactive
+    DELETE /api/platform-admin/coupons/<uuid:coupon_id>/ - Deactivate or remove coupon
+    """
+    serializer_class = PlatformAdminCouponSerializer
+
+    def get_permissions(self):
+        if self.request.method in ["PATCH", "DELETE"]:
+            return [IsPlatformAdminAuthenticated(), platform_permission_required("plans.manage")()]
+        return [IsPlatformAdminAuthenticated(), platform_permission_required("plans.read")()]
+
+    def get_object(self, coupon_id):
+        try:
+            return DiscountCoupon.objects.prefetch_related("applicable_plans").get(id=coupon_id)
+        except DiscountCoupon.DoesNotExist:
+            return None
+
+    @extend_schema(
+        tags=["Platform Admin / SaaS Plans & Subscriptions"],
+        operation_id="platform_admin_coupons_retrieve",
+        responses={200: PlatformAdminCouponSerializer}
+    )
+    def get(self, request, coupon_id):
+        coupon = self.get_object(coupon_id)
+        if not coupon:
+            return Response({"success": False, "message": "Coupon not found."}, status=status.HTTP_404_NOT_FOUND)
+        return Response({"success": True, "data": PlatformAdminCouponSerializer(coupon).data}, status=status.HTTP_200_OK)
+
+    @extend_schema(
+        tags=["Platform Admin / SaaS Plans & Subscriptions"],
+        operation_id="platform_admin_coupons_update",
+        request=PlatformAdminCouponCreateUpdateSerializer,
+        responses={200: PlatformAdminCouponSerializer}
+    )
+    def patch(self, request, coupon_id):
+        coupon = self.get_object(coupon_id)
+        if not coupon:
+            return Response({"success": False, "message": "Coupon not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        for field in ["description", "discount_type", "discount_value", "min_order_value", "max_discount_amount", "valid_from", "valid_to", "max_uses", "is_active"]:
+            if field in request.data:
+                setattr(coupon, field, request.data[field])
+
+        if "code" in request.data:
+            new_code = request.data["code"].strip().upper()
+            if DiscountCoupon.objects.filter(code=new_code).exclude(id=coupon.id).exists():
+                return Response({"success": False, "message": f"Coupon code '{new_code}' already exists."}, status=status.HTTP_400_BAD_REQUEST)
+            coupon.code = new_code
+
+        if "applicable_plan_ids" in request.data:
+            coupon.applicable_plans.set(request.data["applicable_plan_ids"])
+
+        coupon.save()
+
+        AuditService.log(
+            action="coupon.update",
+            category=AuditCategory.BILLING,
+            outcome=AuditOutcome.SUCCESS,
+            risk_level=RiskLevel.MEDIUM,
+            actor=request.admin,
+            target_type="DiscountCoupon",
+            target_id=str(coupon.id),
+            reason=f"Updated promo coupon '{coupon.code}'",
+            request=request
+        )
+
+        return Response({
+            "success": True,
+            "message": f"Coupon '{coupon.code}' updated successfully.",
+            "data": PlatformAdminCouponSerializer(coupon).data
+        }, status=status.HTTP_200_OK)
+
+    @extend_schema(
+        tags=["Platform Admin / SaaS Plans & Subscriptions"],
+        operation_id="platform_admin_coupons_delete",
+        responses={200: OpenApiResponse(description="Coupon deleted or deactivated")}
+    )
+    def delete(self, request, coupon_id):
+        coupon = self.get_object(coupon_id)
+        if not coupon:
+            return Response({"success": False, "message": "Coupon not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        code = coupon.code
+        # If coupon has historical transactions, soft-deactivate instead of hard deleting
+        if coupon.used_count > 0:
+            coupon.is_active = False
+            coupon.save(update_fields=["is_active", "updated_at"])
+            action_taken = "deactivated (has historical usage)"
+        else:
+            coupon.delete()
+            action_taken = "deleted"
+
+        AuditService.log(
+            action="coupon.delete",
+            category=AuditCategory.BILLING,
+            outcome=AuditOutcome.SUCCESS,
+            risk_level=RiskLevel.HIGH,
+            actor=request.admin,
+            target_type="DiscountCoupon",
+            target_id=str(coupon_id),
+            reason=f"Coupon '{code}' was {action_taken}.",
+            request=request
+        )
+
+        return Response({
+            "success": True,
+            "message": f"Coupon '{code}' {action_taken} successfully."
         }, status=status.HTTP_200_OK)

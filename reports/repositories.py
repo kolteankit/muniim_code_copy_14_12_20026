@@ -30,13 +30,17 @@ class ReportRepository:
 
     @staticmethod
     def get_top_selling_products(business_id):
+        from subscriptions.guards import SubscriptionGuard
+        cutoff_date = SubscriptionGuard.get_analytics_cutoff_date(business_id)
+        qs = InvoiceItem.objects.filter(
+            invoice__business_id=business_id,
+            invoice__is_active=True,
+            is_active=True,
+        )
+        if cutoff_date:
+            qs = qs.filter(invoice__invoice_date__gte=cutoff_date)
         return (
-            InvoiceItem.objects.filter(
-                invoice__business_id=business_id,
-                invoice__is_active=True,
-                is_active=True,
-            )
-            .values("product__id", "product__name")
+            qs.values("product__id", "product__name")
             .annotate(total_quantity=Sum("quantity"))
             .order_by("-total_quantity")
         )
@@ -63,10 +67,14 @@ class ReportRepository:
 
     @staticmethod
     def get_dashboard_summary(business_id):
+        from subscriptions.guards import SubscriptionGuard
+        cutoff_date = SubscriptionGuard.get_analytics_cutoff_date(business_id)
         invoices = Invoice.objects.filter(
             business_id=business_id,
             is_active=True,
         )
+        if cutoff_date:
+            invoices = invoices.filter(invoice_date__gte=cutoff_date)
         total_sales = invoices.aggregate(total=Sum("total_amount"))["total"] or Decimal("0.00")
         total_invoices = invoices.count()
 
@@ -95,7 +103,12 @@ class ReportRepository:
 
     @staticmethod
     def get_recent_invoices(business_id):
-        return Invoice.objects.filter(
+        from subscriptions.guards import SubscriptionGuard
+        cutoff_date = SubscriptionGuard.get_analytics_cutoff_date(business_id)
+        invoices = Invoice.objects.filter(
             business_id=business_id,
             is_active=True,
-        ).select_related("customer", "location").order_by("-created_at")[:10]
+        )
+        if cutoff_date:
+            invoices = invoices.filter(invoice_date__gte=cutoff_date)
+        return invoices.select_related("customer", "location").order_by("-created_at")[:10]

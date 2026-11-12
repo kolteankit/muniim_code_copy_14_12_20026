@@ -39,7 +39,8 @@ from .views.export_views import (
 )
 from .views.saas_views import (
     ListPlansView, CreateOrUpdatePlanView, ListSubscriptionsView,
-    AssignSubscriptionView, ExtendTrialView, PlatformUsageAnalyticsView
+    AssignSubscriptionView, ExtendTrialView, PlatformUsageAnalyticsView,
+    ListCreateCouponsView, CouponDetailView
 )
 
 urlpatterns = [
@@ -137,10 +138,12 @@ urlpatterns = [
     path('exports/<uuid:export_id>/download/', SecureDownloadExportView.as_view(), name='platform-admin-export-download'),
 
     # ----------------------------------------------------
-    # 11. SaaS Plans & Subscriptions (6 APIs)
+    # 11. SaaS Plans & Subscriptions (8 APIs)
     # ----------------------------------------------------
     path('plans/', ListPlansView.as_view(), name='platform-admin-plans-list'),
     path('plans/save/', CreateOrUpdatePlanView.as_view(), name='platform-admin-plans-save'),
+    path('coupons/', ListCreateCouponsView.as_view(), name='platform-admin-coupons-list-create'),
+    path('coupons/<uuid:coupon_id>/', CouponDetailView.as_view(), name='platform-admin-coupon-detail'),
     path('subscriptions/', ListSubscriptionsView.as_view(), name='platform-admin-subscriptions-list'),
     path('subscriptions/assign/', AssignSubscriptionView.as_view(), name='platform-admin-subscriptions-assign'),
     path('subscriptions/<uuid:subscription_id>/extend-trial/', ExtendTrialView.as_view(), name='platform-admin-subscription-extend-trial'),

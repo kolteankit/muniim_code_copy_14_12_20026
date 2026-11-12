@@ -1,4 +1,4 @@
-# MUNIIM Platform Admin Panel — Role-Based API & Capabilities Matrix
+AdminSecret123!# MUNIIM Platform Admin Panel — Role-Based API & Capabilities Matrix
 
 > **Document Classification:** Master Platform RBAC & API Authorization Matrix  
 > **Platform Version:** 1.0.0  
@@ -103,6 +103,9 @@ The Muniim Platform Control Center employs an enterprise-grade role-based access
 | 56 | | `POST` | `/subscriptions/assign/` | Assign Subscription | Assigns or upgrades a store's SaaS tier. |
 | 57 | | `POST` | `/subscriptions/{id}/extend-trial/`| Extend Trial Days | Grants extra free trial days to a prospective merchant. |
 | 58 | **Analytics** | `GET` | `/analytics/usage/` | Usage Analytics | Views system-wide counts: total products, invoices, users. |
+| 59 | **Promo Coupons** | `GET` | `/coupons/` | List Promo Coupons | Views all promo discount coupons and redemption stats. |
+| 60 | | `POST` | `/coupons/` | Create Promo Coupon | Creates new percentage or flat discount promo coupon. |
+| 61 | | `GET` / `PATCH` / `DELETE` | `/coupons/{id}/` | Manage Coupon | Retrieves, modifies discounts, or deactivates promo coupon. |
 
 ### 🚫 What is NOT in their hand (Strict Guardrail)
 * **Cannot Self-Approve Four-Eyes Requests:** If the Platform Owner submits a critical request (such as deleting a business via `POST /businesses/{id}/delete-request/`), **they CANNOT call `/approvals/{id}/approve/` on their own request**. The system returns `HTTP 403 Forbidden` (`"Four-Eyes Violation: You cannot approve an action that you requested. A different admin must review this."`). A second admin (such as Security Admin) must independently review and approve it.
@@ -322,6 +325,9 @@ The Muniim Platform Control Center employs an enterprise-grade role-based access
 | **Subscriptions**| `GET` | `/subscriptions/` | List Subscriptions | Views all store subscriptions and statuses. |
 | | `POST` | `/subscriptions/assign/` | Assign Subscription | **Assigns a SaaS plan or changes subscription status.** |
 | | `POST` | `/subscriptions/{id}/extend-trial/`| Extend Trial Days | **Grants extra trial days to prospective clients.** |
+| **Promo Coupons**| `GET` | `/coupons/` | List Promo Coupons | Views all promo discount coupons and redemption stats. |
+| | `POST` | `/coupons/` | Create Promo Coupon | **Creates new percentage or flat discount promo coupon.** |
+| | `GET` / `PATCH` / `DELETE` | `/coupons/{id}/` | Manage Coupon | **Retrieves, modifies discounts, or deactivates promo coupon.** |
 | **Analytics** | `GET` | `/analytics/usage/` | Usage Analytics | Views platform-wide resource utilization. |
 | **Exports** | `GET` | `/exports/` | List Export Requests | Read-only view of export logs. |
 | | `GET` | `/exports/{id}/status/` | Check Export Status | Checks export progress. |
