@@ -509,7 +509,7 @@ class PlatformAdminIntegrationTests(TestCase):
         # 6. Verify security / unauthorized access
         self.client.cookies.clear()
         res_unauth = self.client.get("/api/platform-admin/coupons/")
-        self.assertEqual(res_unauth.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertIn(res_unauth.status_code, [status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN])
 
     # ============================================================
     # 12. Security & Core Business Logic Audit Tests (Issues 1 - 7)

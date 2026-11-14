@@ -12,26 +12,29 @@ class SubscriptionGuard:
     @classmethod
     def get_or_create_default_subscription(cls, business) -> Subscription:
         """
-        Retrieves active subscription or automatically enrolls in a 14-day Free Trial of Starter plan.
+        Retrieves active subscription or automatically enrolls in a 14-day Free Trial of Trial Plan.
         Ensures existing and new businesses are never locked out accidentally.
         """
         subscription = Subscription.objects.filter(business=business).select_related("plan").first()
         if not subscription:
-            starter_plan = Plan.objects.filter(code="starter").first()
-            if not starter_plan:
-                starter_plan, _ = Plan.objects.get_or_create(
-                    code="starter",
+            trial_plan = Plan.objects.filter(code="trial").first()
+            if not trial_plan:
+                trial_plan, _ = Plan.objects.get_or_create(
+                    code="trial",
                     defaults={
-                        "name": "Starter",
-                        "price_amount": 399,
+                        "name": "Trial Plan",
+                        "description": "14-Day Free Trial for exploring all features of Muniim ERP.",
+                        "price_amount": 0,
                         "status": "ACTIVE",
+                        "trial_days": 14,
+                        "sort_order": 0,
                         "limits": {
-                            "max_businesses": 1,
-                            "max_branches": 1,
+                            "max_businesses": 2,
+                            "max_branches": 2,
                             "max_staff": 2,
-                            "max_invoices_per_month": 500,
-                            "max_products": 1000,
-                            "analytics_retention_days": 30,
+                            "max_invoices_per_month": 50,
+                            "max_products": 200,
+                            "analytics_retention_days": None,
                         },
                         "entitlements": {
                             "dashboard_summary": True,
@@ -39,14 +42,14 @@ class SubscriptionGuard:
                             "recent_invoices": True,
                             "stock_report": True,
                             "monthly_sales": True,
-                            "top_selling_products": False,
+                            "top_selling_products": True,
                         },
                     },
                 )
             now = timezone.now()
             subscription = Subscription.objects.create(
                 business=business,
-                plan=starter_plan,
+                plan=trial_plan,
                 status=SubscriptionStatus.TRIAL,
                 trial_starts_at=now,
                 trial_ends_at=now + timedelta(days=14),
@@ -260,7 +263,7 @@ class SubscriptionGuard:
         if not sub or not sub.plan or not sub.plan.limits:
             return None
         retention_days = sub.plan.limits.get("analytics_retention_days", 30)
-        if retention_days >= 999:
+        if retention_days is None or retention_days >= 999:
             return None
         return (timezone.now() - timedelta(days=retention_days)).date()
 

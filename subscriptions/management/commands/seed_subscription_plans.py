@@ -12,8 +12,42 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         self.stdout.write("Seeding Subscription Plans and Pricing Matrix...")
 
-        # 1. Define the 3 Packages
+        # 1. Define the 4 Packages (Trial + 3 Commercial Tiers)
         plans_data = [
+            {
+                "code": "trial",
+                "name": "Trial Plan",
+                "description": "14-Day Free Trial for exploring all features of Muniim ERP.",
+                "price_amount": Decimal("0.00"),
+                "billing_interval": BillingInterval.MONTHLY,
+                "trial_days": 14,
+                "sort_order": 0,
+                "limits": {
+                    "max_businesses": 2,
+                    "max_branches": 2,
+                    "max_staff": 2,
+                    "max_invoices_per_month": 50,
+                    "max_products": 200,
+                    "analytics_retention_days": None,
+                },
+                "entitlements": {
+                    "dashboard_summary": True,
+                    "today_sales": True,
+                    "recent_invoices": True,
+                    "stock_report": True,
+                    "monthly_sales": True,
+                    "top_selling_products": True,
+                },
+                "pricings": [
+                    {
+                        "duration_type": DurationType.FOURTEEN_DAYS,
+                        "months": 0,
+                        "price": Decimal("0.00"),
+                        "badge": "Free 14 Days",
+                        "order": 1,
+                    }
+                ],
+            },
             {
                 "code": "starter",
                 "name": "Starter",

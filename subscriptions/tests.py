@@ -542,4 +542,103 @@ class SubscriptionGuardTests(APITestCase):
         cutoff_biz = SubscriptionGuard.get_analytics_cutoff_date(self.business.id)
         self.assertIsNone(cutoff_biz)
 
+    def test_trial_plan_in_public_plans_api(self):
+        trial_plan, _ = Plan.objects.get_or_create(
+            code="trial",
+            defaults={
+                "name": "Trial Plan",
+                "description": "14-Day Free Trial for exploring all features of Muniim ERP.",
+                "price_amount": Decimal("0.00"),
+                "billing_interval": BillingInterval.MONTHLY,
+                "trial_days": 14,
+                "sort_order": 0,
+                "limits": {
+                    "max_businesses": 2,
+                    "max_branches": 2,
+                    "max_staff": 2,
+                    "max_invoices_per_month": 50,
+                    "max_products": 200,
+                    "analytics_retention_days": None,
+                },
+                "entitlements": {
+                    "dashboard_summary": True,
+                    "today_sales": True,
+                    "recent_invoices": True,
+                    "stock_report": True,
+                    "monthly_sales": True,
+                    "top_selling_products": True,
+                },
+            },
+        )
+        pricing_14d, _ = PlanDurationPricing.objects.get_or_create(
+            plan=trial_plan,
+            duration_type=DurationType.FOURTEEN_DAYS,
+            defaults={
+                "duration_months": 0,
+                "upfront_price": Decimal("0.00"),
+                "badge_text": "Free 14 Days",
+                "sort_order": 0,
+            },
+        )
+
+        resp = self.client.get("/api/billing/plans/")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        plans = resp.data["data"]
+        self.assertTrue(len(plans) >= 1)
+
+        trial_data = next((p for p in plans if p["code"] == "trial"), None)
+        self.assertIsNotNone(trial_data)
+        self.assertEqual(trial_data["name"], "Trial Plan")
+        self.assertEqual(float(trial_data["price_amount"]), 0.0)
+        self.assertEqual(trial_data["limits"]["max_businesses"], 2)
+        self.assertEqual(trial_data["limits"]["max_branches"], 2)
+        self.assertEqual(trial_data["limits"]["max_invoices_per_month"], 50)
+        self.assertEqual(trial_data["limits"]["max_products"], 200)
+        self.assertIsNone(trial_data["limits"]["analytics_retention_days"])
+        self.assertTrue(trial_data["entitlements"]["top_selling_products"])
+
+        # Check Option B duration pricing
+        self.assertEqual(len(trial_data["duration_pricings"]), 1)
+        dp = trial_data["duration_pricings"][0]
+        self.assertEqual(dp["duration_type"], "14_DAYS")
+        self.assertEqual(float(dp["upfront_price"]), 0.0)
+        self.assertEqual(dp["badge_text"], "Free 14 Days")
+
+    def test_trial_plan_checkout_and_coupons_blocked(self):
+        trial_plan = Plan.objects.filter(code="trial").first()
+        if not trial_plan:
+            trial_plan = Plan.objects.create(
+                code="trial",
+                name="Trial Plan",
+                price_amount=Decimal("0.00"),
+                status="ACTIVE",
+            )
+        pricing_trial, _ = PlanDurationPricing.objects.get_or_create(
+            plan=trial_plan,
+            duration_type=DurationType.FOURTEEN_DAYS,
+            defaults={
+                "duration_months": 0,
+                "upfront_price": Decimal("0.00"),
+            },
+        )
+
+        # Checkout order creation should fail
+        resp_order = self.client.post(
+            "/api/billing/create-order/",
+            {"pricing_id": str(pricing_trial.id)},
+            HTTP_X_BUSINESS_ID=str(self.business.id),
+        )
+        self.assertEqual(resp_order.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("cannot be purchased", resp_order.data["message"])
+
+        # Coupon validation should fail
+        resp_coupon = self.client.post(
+            "/api/billing/validate-coupon/",
+            {"pricing_id": str(pricing_trial.id), "coupon_code": "SAVE10"},
+            HTTP_X_BUSINESS_ID=str(self.business.id),
+        )
+        self.assertEqual(resp_coupon.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("cannot be applied to the Free Trial", resp_coupon.data["message"])
+
+
 

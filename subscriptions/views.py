@@ -69,6 +69,12 @@ class ValidateCouponAPIView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
+        if pricing.plan.code == "trial" or pricing.upfront_price <= Decimal("0"):
+            return Response(
+                {"success": False, "message": "Coupons cannot be applied to the Free Trial plan."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         try:
             subtotal, discount, final_amount, coupon = BillingService.calculate_checkout_price(
                 pricing, coupon_code=coupon_code
@@ -125,6 +131,15 @@ class CreateRazorpayOrderAPIView(APIView):
             return Response(
                 {"success": False, "message": "Invalid pricing selection."},
                 status=status.HTTP_404_NOT_FOUND,
+            )
+
+        if pricing.plan.code == "trial" or pricing.upfront_price <= Decimal("0"):
+            return Response(
+                {
+                    "success": False,
+                    "message": "Trial plan is free and cannot be purchased. It is automatically active for 14 days upon business creation.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
         try:

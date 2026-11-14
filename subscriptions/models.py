@@ -6,6 +6,7 @@ from django.core.exceptions import ValidationError
 
 
 class DurationType(models.TextChoices):
+    FOURTEEN_DAYS = "14_DAYS", "14 Days"
     ONE_MONTH = "1_MONTH", "1 Month"
     THREE_MONTHS = "3_MONTHS", "3 Months"
     SIX_MONTHS = "6_MONTHS", "6 Months"

@@ -930,3 +930,16 @@ Base URL: `/api/`
 | `GET` | `/api/reports/stock-report/` | Valuation of inventory across all store branches. | Tenant User JWT |
 | `GET` | `/api/reports/dashboard-summary/` | Executive dashboard KPI summary. | Tenant User JWT |
 | `GET` | `/api/reports/recent-invoices/` | Recent billing transactions stream. | Tenant User JWT |
+
+---
+
+## 21. Billing, Subscriptions & Razorpay Payment Gateway (`/api/billing/`)
+
+| Method | Endpoint | Description | Auth Required |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/billing/plans/` | List all 4 subscription packages (`Trial Plan`, `Starter`, `Growth`, `Business`) with limits, entitlements, and duration pricing options. | Public (None) |
+| `POST` | `/api/billing/validate-coupon/` | Validate a promo discount coupon against a chosen plan duration before checkout. | Tenant User JWT |
+| `POST` | `/api/billing/create-order/` | Create a cryptographic Razorpay payment order for paid plan durations. | Tenant User JWT + `X-Business-Id` |
+| `POST` | `/api/billing/verify-payment/` | Verify HMAC-SHA256 signature from Razorpay Checkout, transition payment to SUCCESS, and activate/extend subscription. | Tenant User JWT + `X-Business-Id` |
+| `GET` | `/api/billing/my-subscription/` | Get active business subscription plan, trial status, remaining days, limits, and feature entitlements. | Tenant User JWT + `X-Business-Id` |
+
