@@ -1,5 +1,6 @@
 from decimal import Decimal
 from rest_framework import serializers
+from drf_spectacular.utils import extend_schema_field
 from platform_admin.models import Plan, Subscription
 from .models import PlanDurationPricing, DiscountCoupon, PaymentTransaction
 
@@ -44,6 +45,7 @@ class PublicPlanCardSerializer(serializers.ModelSerializer):
             "duration_pricings",
         ]
 
+    @extend_schema_field(PlanDurationPricingSerializer(many=True))
     def get_duration_pricings(self, obj):
         active_pricings = obj.duration_pricings.filter(is_active=True).order_by("sort_order", "duration_months")
         return PlanDurationPricingSerializer(active_pricings, many=True).data
@@ -90,7 +92,8 @@ class MySubscriptionSerializer(serializers.ModelSerializer):
             "days_remaining",
         ]
 
-    def get_days_remaining(self, obj):
+    @extend_schema_field(serializers.IntegerField())
+    def get_days_remaining(self, obj) -> int:
         from django.utils import timezone
         now = timezone.now()
         target_date = obj.trial_ends_at if obj.status == "TRIAL" else obj.current_period_end

@@ -640,5 +640,66 @@ class SubscriptionGuardTests(APITestCase):
         self.assertEqual(resp_coupon.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("cannot be applied to the Free Trial", resp_coupon.data["message"])
 
+    def test_second_business_shares_owner_trial_window(self):
+        # 1. First business has a trial ending in 10 days
+        trial_ends = timezone.now() + timedelta(days=10)
+        self.sub.status = SubscriptionStatus.TRIAL
+        self.sub.trial_ends_at = trial_ends
+        self.sub.save()
+
+        # 2. Owner creates second business
+        biz2 = Business.objects.create(
+            name="Second Store",
+            owner=self.user,
+            industry_type=IndustryType.PHARMACY,
+        )
+        sub2 = SubscriptionGuard.get_or_create_default_subscription(biz2)
+
+        # 3. Assert sub2 shares the exact same trial_ends_at as sub1, NOT a fresh 14 days
+        self.assertEqual(sub2.status, SubscriptionStatus.TRIAL)
+        self.assertEqual(sub2.trial_ends_at, trial_ends)
+
+    def test_second_business_created_after_trial_expiry_is_expired(self):
+        # 1. First business has an expired trial
+        expired_date = timezone.now() - timedelta(days=2)
+        self.sub.status = SubscriptionStatus.EXPIRED
+        self.sub.trial_ends_at = expired_date
+        self.sub.save()
+
+        # 2. Owner creates second business
+        biz2 = Business.objects.create(
+            name="After Expiry Store",
+            owner=self.user,
+            industry_type=IndustryType.PHARMACY,
+        )
+        sub2 = SubscriptionGuard.get_or_create_default_subscription(biz2)
+
+        # 3. Assert sub2 is immediately EXPIRED
+        self.assertEqual(sub2.status, SubscriptionStatus.EXPIRED)
+        self.assertEqual(sub2.trial_ends_at, expired_date)
+
+    def test_second_business_inherits_owner_active_paid_plan(self):
+        # 1. Owner has Growth plan (allows 3 businesses) on first business
+        active_until = timezone.now() + timedelta(days=365)
+        self.sub.plan = self.growth_plan
+        self.sub.status = SubscriptionStatus.ACTIVE
+        self.sub.current_period_start = timezone.now()
+        self.sub.current_period_end = active_until
+        self.sub.save()
+
+        # 2. Owner creates second business
+        biz2 = Business.objects.create(
+            name="Growth Branch 2 Store",
+            owner=self.user,
+            industry_type=IndustryType.PHARMACY,
+        )
+        sub2 = SubscriptionGuard.get_or_create_default_subscription(biz2)
+
+        # 3. Assert sub2 automatically gets Growth plan and ACTIVE status
+        self.assertEqual(sub2.status, SubscriptionStatus.ACTIVE)
+        self.assertEqual(sub2.plan, self.growth_plan)
+        self.assertEqual(sub2.current_period_end, active_until)
+
+
 
 

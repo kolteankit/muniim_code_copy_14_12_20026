@@ -2,6 +2,7 @@ import datetime
 from decimal import Decimal
 from django.db import transaction
 from rest_framework import serializers
+from drf_spectacular.utils import extend_schema_field
 
 from catalog.models import Product, ProductTrackingType, Category, Unit
 from tenants.models import Location
@@ -121,6 +122,7 @@ class MedicineProfileSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
 
+    @extend_schema_field(serializers.DictField(allow_null=True))
     def get_initial_batch_created(self, obj):
         return getattr(obj, "_initial_batch_created", None)
 
@@ -376,6 +378,7 @@ class ProductBatchSerializer(BatchSerializer):
 
         return super().validate(attrs)
 
+    @extend_schema_field(serializers.IntegerField(allow_null=True))
     def get_days_remaining(self, obj):
         if not obj.expiry_date:
             return None

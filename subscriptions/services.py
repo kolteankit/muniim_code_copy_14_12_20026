@@ -144,6 +144,18 @@ class BillingService:
             subscription.current_period_end = end_date
             subscription.save(update_fields=["plan", "status", "current_period_start", "current_period_end", "updated_at"])
 
+            # If the purchased plan covers multiple businesses, sync other businesses owned by this owner
+            owner = getattr(business, "owner", None)
+            max_biz = pricing.plan.limits.get("max_businesses", 1) if pricing.plan and pricing.plan.limits else 1
+            if owner and max_biz > 1:
+                other_subs = Subscription.objects.filter(business__owner=owner).exclude(business=business)
+                other_subs.update(
+                    plan=pricing.plan,
+                    status=SubscriptionStatus.ACTIVE,
+                    current_period_start=start_date,
+                    current_period_end=end_date,
+                )
+
             if transaction_record:
                 transaction_record.subscription = subscription
                 transaction_record.save(update_fields=["subscription"])

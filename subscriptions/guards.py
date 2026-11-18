@@ -12,48 +12,112 @@ class SubscriptionGuard:
     @classmethod
     def get_or_create_default_subscription(cls, business) -> Subscription:
         """
-        Retrieves active subscription or automatically enrolls in a 14-day Free Trial of Trial Plan.
-        Ensures existing and new businesses are never locked out accidentally.
+        Retrieves active subscription or enrolls the business in the owner's existing trial or paid plan.
+        Ties the 14-day trial to the user/owner rather than each business independently.
         """
         subscription = Subscription.objects.filter(business=business).select_related("plan").first()
-        if not subscription:
-            trial_plan = Plan.objects.filter(code="trial").first()
-            if not trial_plan:
-                trial_plan, _ = Plan.objects.get_or_create(
-                    code="trial",
-                    defaults={
-                        "name": "Trial Plan",
-                        "description": "14-Day Free Trial for exploring all features of Muniim ERP.",
-                        "price_amount": 0,
-                        "status": "ACTIVE",
-                        "trial_days": 14,
-                        "sort_order": 0,
-                        "limits": {
-                            "max_businesses": 2,
-                            "max_branches": 2,
-                            "max_staff": 2,
-                            "max_invoices_per_month": 50,
-                            "max_products": 200,
-                            "analytics_retention_days": None,
-                        },
-                        "entitlements": {
-                            "dashboard_summary": True,
-                            "today_sales": True,
-                            "recent_invoices": True,
-                            "stock_report": True,
-                            "monthly_sales": True,
-                            "top_selling_products": True,
-                        },
-                    },
+        if subscription:
+            return subscription
+
+        owner = getattr(business, "owner", None)
+        now = timezone.now()
+
+        # Check if the owner already has an existing subscription on another business
+        if owner:
+            # 1. Did the owner purchase an ACTIVE multi-business plan (Growth or Business)?
+            active_paid_sub = (
+                Subscription.objects.filter(
+                    business__owner=owner,
+                    status=SubscriptionStatus.ACTIVE,
+                    current_period_end__gt=now,
                 )
-            now = timezone.now()
-            subscription = Subscription.objects.create(
-                business=business,
-                plan=trial_plan,
-                status=SubscriptionStatus.TRIAL,
-                trial_starts_at=now,
-                trial_ends_at=now + timedelta(days=14),
+                .select_related("plan")
+                .order_by("-current_period_end")
+                .first()
             )
+            if active_paid_sub:
+                max_biz = (
+                    active_paid_sub.plan.limits.get("max_businesses", 1)
+                    if active_paid_sub.plan and active_paid_sub.plan.limits
+                    else 1
+                )
+                if max_biz > 1:
+                    subscription = Subscription.objects.create(
+                        business=business,
+                        plan=active_paid_sub.plan,
+                        status=SubscriptionStatus.ACTIVE,
+                        current_period_start=active_paid_sub.current_period_start,
+                        current_period_end=active_paid_sub.current_period_end,
+                    )
+                    return subscription
+
+            # 2. Does the owner have an existing trial on an earlier business?
+            existing_trial_sub = (
+                Subscription.objects.filter(
+                    business__owner=owner,
+                )
+                .exclude(business=business)
+                .order_by("created_at")
+                .first()
+            )
+            if existing_trial_sub:
+                trial_plan = Plan.objects.filter(code="trial").first() or existing_trial_sub.plan
+                is_still_valid = (
+                    existing_trial_sub.status == SubscriptionStatus.TRIAL
+                    and existing_trial_sub.trial_ends_at
+                    and existing_trial_sub.trial_ends_at > now
+                )
+                sub_status = SubscriptionStatus.TRIAL if is_still_valid else SubscriptionStatus.EXPIRED
+                trial_starts = existing_trial_sub.trial_starts_at or (now - timedelta(days=14))
+                trial_ends = existing_trial_sub.trial_ends_at or now
+
+                subscription = Subscription.objects.create(
+                    business=business,
+                    plan=trial_plan,
+                    status=sub_status,
+                    trial_starts_at=trial_starts,
+                    trial_ends_at=trial_ends,
+                )
+                return subscription
+
+        # 3. First time business for this owner -> Grant fresh 14-day trial
+        trial_plan = Plan.objects.filter(code="trial").first()
+        if not trial_plan:
+            trial_plan, _ = Plan.objects.get_or_create(
+                code="trial",
+                defaults={
+                    "name": "Trial Plan",
+                    "description": "14-Day Free Trial for exploring all features of Muniim ERP.",
+                    "price_amount": 0,
+                    "status": "ACTIVE",
+                    "trial_days": 14,
+                    "sort_order": 0,
+                    "limits": {
+                        "max_businesses": 2,
+                        "max_branches": 2,
+                        "max_staff": 2,
+                        "max_invoices_per_month": 50,
+                        "max_products": 200,
+                        "analytics_retention_days": None,
+                    },
+                    "entitlements": {
+                        "dashboard_summary": True,
+                        "today_sales": True,
+                        "recent_invoices": True,
+                        "stock_report": True,
+                        "monthly_sales": True,
+                        "top_selling_products": True,
+                    },
+                },
+            )
+
+        subscription = Subscription.objects.create(
+            business=business,
+            plan=trial_plan,
+            status=SubscriptionStatus.TRIAL,
+            trial_starts_at=now,
+            trial_ends_at=now + timedelta(days=14),
+        )
         return subscription
 
     @classmethod
