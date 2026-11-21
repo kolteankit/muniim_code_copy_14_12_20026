@@ -270,6 +270,9 @@ class BillingAPITests(APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(resp.data["data"]["status"], "ACTIVE")
         self.assertEqual(resp.data["data"]["plan_code"], "growth")
+        self.assertEqual(resp.data["data"]["duration_display"], "1 Year")
+        self.assertEqual(resp.data["data"]["duration_type"], "1_YEAR")
+        self.assertEqual(resp.data["data"]["duration_months"], 12)
         self.assertGreaterEqual(resp.data["data"]["days_remaining"], 364)
 
 
@@ -699,6 +702,254 @@ class SubscriptionGuardTests(APITestCase):
         self.assertEqual(sub2.status, SubscriptionStatus.ACTIVE)
         self.assertEqual(sub2.plan, self.growth_plan)
         self.assertEqual(sub2.current_period_end, active_until)
+
+
+class ProratedPlanUpgradeTests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email="upgrade.owner@medicos.com",
+            name="Upgrade Owner",
+            password="SecurePassword123!",
+            role="staff",
+        )
+        self.business = Business.objects.create(
+            owner=self.user,
+            name="Apex Pharmacy",
+            industry_type=IndustryType.PHARMACY,
+        )
+        self.member = BusinessMember.objects.create(
+            business=self.business,
+            user=self.user,
+            role=MemberRole.OWNER,
+            is_active=True,
+        )
+        self.client.force_authenticate(user=self.user)
+
+        self.starter_plan = Plan.objects.create(
+            code="starter",
+            name="Starter Plan",
+            price_amount=Decimal("400.00"),
+            billing_interval=BillingInterval.MONTHLY,
+            status="ACTIVE",
+            sort_order=1,
+            limits={"max_businesses": 1, "max_branches": 1, "max_staff": 1},
+        )
+        self.starter_pricing = PlanDurationPricing.objects.create(
+            plan=self.starter_plan,
+            duration_type=DurationType.ONE_MONTH,
+            duration_months=1,
+            upfront_price=Decimal("400.00"),
+            is_active=True,
+        )
+
+        self.growth_plan = Plan.objects.create(
+            code="growth",
+            name="Growth Plan",
+            price_amount=Decimal("1000.00"),
+            billing_interval=BillingInterval.MONTHLY,
+            status="ACTIVE",
+            sort_order=2,
+            limits={"max_businesses": 3, "max_branches": 3, "max_staff": 3},
+        )
+        self.growth_pricing = PlanDurationPricing.objects.create(
+            plan=self.growth_plan,
+            duration_type=DurationType.ONE_MONTH,
+            duration_months=1,
+            upfront_price=Decimal("1000.00"),
+            is_active=True,
+        )
+
+    def test_proration_calculation_mid_cycle_upgrade(self):
+        # Setup: Business purchased Starter for 30 days (₹400), 15 days elapsed, 15 days remaining
+        now = timezone.now()
+        start_date = now - timedelta(days=15)
+        end_date = now + timedelta(days=15)
+
+        sub = Subscription.objects.create(
+            business=self.business,
+            plan=self.starter_plan,
+            status=SubscriptionStatus.ACTIVE,
+            current_period_start=start_date,
+            current_period_end=end_date,
+        )
+
+        PaymentTransaction.objects.create(
+            business=self.business,
+            subscription=sub,
+            pricing=self.starter_pricing,
+            razorpay_order_id="order_starter_1",
+            subtotal_amount=Decimal("400.00"),
+            final_amount=Decimal("400.00"),
+            status=PaymentStatus.SUCCESS,
+        )
+
+        # Calculate checkout price for Growth Plan (₹1000)
+        subtotal, discount, prorated_credit, final_amount, coupon, proration_info = (
+            BillingService.calculate_checkout_price(self.growth_pricing, business=self.business)
+        )
+
+        # 15 days out of 30 days remaining = 50% of ₹400 = ₹200.00 credit
+        self.assertEqual(subtotal, Decimal("1000.00"))
+        self.assertEqual(discount, Decimal("0.00"))
+        self.assertEqual(prorated_credit, Decimal("200.00"))
+        self.assertEqual(final_amount, Decimal("800.00"))
+        self.assertEqual(proration_info["previous_plan_code"], "starter")
+        self.assertEqual(proration_info["remaining_days"], 15)
+
+    @patch("subscriptions.services.RazorpayService.create_order")
+    @patch("subscriptions.views.config")
+    def test_create_order_applies_prorated_credit(self, mock_config, mock_create_order):
+        mock_config.side_effect = lambda k, default="": "rzp_test_public_key" if k == "KEY_ID" else "rzp_test_secret"
+        mock_create_order.return_value = {
+            "id": "order_upgrade_rzp",
+            "amount": 80000,
+            "currency": "INR",
+            "status": "created",
+        }
+
+        now = timezone.now()
+        sub = Subscription.objects.create(
+            business=self.business,
+            plan=self.starter_plan,
+            status=SubscriptionStatus.ACTIVE,
+            current_period_start=now - timedelta(days=15),
+            current_period_end=now + timedelta(days=15),
+        )
+        PaymentTransaction.objects.create(
+            business=self.business,
+            subscription=sub,
+            pricing=self.starter_pricing,
+            razorpay_order_id="order_starter_prev",
+            subtotal_amount=Decimal("400.00"),
+            final_amount=Decimal("400.00"),
+            status=PaymentStatus.SUCCESS,
+        )
+
+        resp = self.client.post(
+            "/api/billing/create-order/",
+            {"pricing_id": str(self.growth_pricing.id)},
+            HTTP_X_BUSINESS_ID=str(self.business.id),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(Decimal(str(resp.data["data"]["amount"])), Decimal("800.00"))
+        self.assertEqual(Decimal(str(resp.data["data"]["prorated_credit"])), Decimal("200.00"))
+
+        tx = PaymentTransaction.objects.filter(razorpay_order_id="order_upgrade_rzp").first()
+        self.assertIsNotNone(tx)
+        self.assertEqual(tx.prorated_credit, Decimal("200.00"))
+        self.assertEqual(tx.final_amount, Decimal("800.00"))
+
+    @patch("subscriptions.services.RazorpayService.verify_signature")
+    def test_upgrade_payment_verification_starts_fresh_cycle_without_stacking_old_days(self, mock_verify):
+        mock_verify.return_value = True
+
+        now = timezone.now()
+        sub = Subscription.objects.create(
+            business=self.business,
+            plan=self.starter_plan,
+            status=SubscriptionStatus.ACTIVE,
+            current_period_start=now - timedelta(days=15),
+            current_period_end=now + timedelta(days=15),
+        )
+
+        tx = PaymentTransaction.objects.create(
+            business=self.business,
+            pricing=self.growth_pricing,
+            razorpay_order_id="order_growth_verify",
+            subtotal_amount=Decimal("1000.00"),
+            prorated_credit=Decimal("200.00"),
+            final_amount=Decimal("800.00"),
+            status=PaymentStatus.INITIATED,
+        )
+
+        resp = self.client.post(
+            "/api/billing/verify-payment/",
+            {
+                "razorpay_order_id": "order_growth_verify",
+                "razorpay_payment_id": "pay_growth_success",
+                "razorpay_signature": "mock_sig",
+            },
+            HTTP_X_BUSINESS_ID=str(self.business.id),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+
+        sub.refresh_from_db()
+        self.assertEqual(sub.plan, self.growth_plan)
+        self.assertEqual(sub.status, SubscriptionStatus.ACTIVE)
+        # Verify that new end date is fresh 30 days from now, NOT stacked onto old end date
+        days_from_now = (sub.current_period_end - timezone.now()).days
+        self.assertIn(days_from_now, [29, 30])
+
+    def test_same_plan_renewal_does_not_deduct_proration_and_extends_validity(self):
+        now = timezone.now()
+        sub = Subscription.objects.create(
+            business=self.business,
+            plan=self.starter_plan,
+            status=SubscriptionStatus.ACTIVE,
+            current_period_start=now - timedelta(days=15),
+            current_period_end=now + timedelta(days=15),
+        )
+
+        # Renewing Starter Plan:
+        subtotal, discount, prorated_credit, final_amount, coupon, _ = (
+            BillingService.calculate_checkout_price(self.starter_pricing, business=self.business)
+        )
+        self.assertEqual(prorated_credit, Decimal("0.00"))
+        self.assertEqual(final_amount, Decimal("400.00"))
+
+        # When activated/extended, end date extends by 30 days
+        old_end = sub.current_period_end
+        BillingService.activate_or_extend_subscription(self.business, self.starter_pricing)
+        sub.refresh_from_db()
+        self.assertEqual((sub.current_period_end - old_end).days, 30)
+
+    def test_upgrade_from_trial_gives_zero_credit(self):
+        Subscription.objects.create(
+            business=self.business,
+            plan=self.starter_plan,
+            status=SubscriptionStatus.TRIAL,
+            trial_starts_at=timezone.now(),
+            trial_ends_at=timezone.now() + timedelta(days=10),
+        )
+
+        subtotal, discount, prorated_credit, final_amount, _, _ = (
+            BillingService.calculate_checkout_price(self.growth_pricing, business=self.business)
+        )
+        self.assertEqual(prorated_credit, Decimal("0.00"))
+        self.assertEqual(final_amount, Decimal("1000.00"))
+
+    def test_full_credit_covers_upgrade_price_activates_immediately(self):
+        now = timezone.now()
+        sub = Subscription.objects.create(
+            business=self.business,
+            plan=self.starter_plan,
+            status=SubscriptionStatus.ACTIVE,
+            current_period_start=now - timedelta(days=5),
+            current_period_end=now + timedelta(days=355),
+        )
+        PaymentTransaction.objects.create(
+            business=self.business,
+            subscription=sub,
+            pricing=self.starter_pricing,
+            razorpay_order_id="order_starter_high",
+            subtotal_amount=Decimal("5000.00"),
+            final_amount=Decimal("5000.00"),
+            status=PaymentStatus.SUCCESS,
+        )
+
+        resp = self.client.post(
+            "/api/billing/create-order/",
+            {"pricing_id": str(self.growth_pricing.id)},
+            HTTP_X_BUSINESS_ID=str(self.business.id),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(resp.data["data"]["is_free"])
+        self.assertEqual(resp.data["data"]["plan_name"], "Growth Plan")
+
+        sub.refresh_from_db()
+        self.assertEqual(sub.plan, self.growth_plan)
+        self.assertEqual(sub.status, SubscriptionStatus.ACTIVE)
+
 
 
 

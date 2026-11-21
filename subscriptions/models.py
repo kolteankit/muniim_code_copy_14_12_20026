@@ -256,6 +256,12 @@ class PaymentTransaction(models.Model):
         default=Decimal("0.00"),
         help_text="Discount applied via coupon.",
     )
+    prorated_credit = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="Prorated credit deducted from unused days of previous plan.",
+    )
     final_amount = models.DecimalField(
         max_digits=10,
         decimal_places=2,

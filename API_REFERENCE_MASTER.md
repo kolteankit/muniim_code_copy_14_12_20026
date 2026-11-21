@@ -938,8 +938,19 @@ Base URL: `/api/`
 | Method | Endpoint | Description | Auth Required |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/billing/plans/` | List all 4 subscription packages (`Trial Plan`, `Starter`, `Growth`, `Business`) with limits, entitlements, and duration pricing options. | Public (None) |
-| `POST` | `/api/billing/validate-coupon/` | Validate a promo discount coupon against a chosen plan duration before checkout. | Tenant User JWT |
-| `POST` | `/api/billing/create-order/` | Create a cryptographic Razorpay payment order for paid plan durations. | Tenant User JWT + `X-Business-Id` |
-| `POST` | `/api/billing/verify-payment/` | Verify HMAC-SHA256 signature from Razorpay Checkout, transition payment to SUCCESS, and activate/extend subscription. | Tenant User JWT + `X-Business-Id` |
-| `GET` | `/api/billing/my-subscription/` | Get active business subscription plan, trial status, remaining days, limits, and feature entitlements. | Tenant User JWT + `X-Business-Id` |
+| `POST` | `/api/billing/validate-coupon/` | Validate a promo discount coupon against a chosen plan duration before checkout, calculate prorated credit for remaining days (if switching plans), and preview net checkout breakdown. | Tenant User JWT |
+| `POST` | `/api/billing/create-order/` | Create a cryptographic Razorpay payment order for paid plan durations with automatic deduction of unused credit when upgrading mid-cycle. | Tenant User JWT + `X-Business-Id` |
+| `POST` | `/api/billing/verify-payment/` | Verify HMAC-SHA256 signature from Razorpay Checkout, transition payment to SUCCESS, and activate/extend subscription (starts fresh cycle from today on upgrade). | Tenant User JWT + `X-Business-Id` |
+| `GET` | `/api/billing/my-subscription/` | Get active business subscription plan, duration (`duration_display`, `duration_type`, `duration_months`), trial status, remaining days, limits, and feature entitlements. | Tenant User JWT + `X-Business-Id` |
+
+### Mid-Cycle Plan Upgrades & Proration Calculation
+When an active paid user switches to a different plan before their current cycle expires:
+1. **Unused Days Calculation**:
+   $$\text{Daily Rate} = \frac{\text{Amount Paid}}{\text{Total Days}}$$
+   $$\text{Prorated Credit} = \text{Remaining Days} \times \text{Daily Rate}$$
+2. **Order Price Adjustment**:
+   $$\text{Final Payable Amount} = \max(0, \text{New Plan Price} - \text{Coupon Discount} - \text{Prorated Credit})$$
+3. **Validity Reset**: The upgraded plan cycle begins fresh on the upgrade date (`current_period_start = today`, `current_period_end = today + duration`).
+4. **Same-Plan Renewals**: No credit deduction; additional days are stacked/extended onto the existing `current_period_end`.
+
 

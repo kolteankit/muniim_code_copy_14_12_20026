@@ -44,11 +44,11 @@ class PublicPlansListView(APIView):
 
 @extend_schema(
     tags=["Billing & Subscriptions"],
-    summary="Validate promo coupon code",
-    description="Validates a promo discount coupon against a chosen plan duration and calculates discounted total.",
+    summary="Validate promo coupon code & preview checkout",
+    description="Validates a promo discount coupon against a chosen plan duration, calculates prorated credit for unused days of existing plan (if upgrading), and returns the checkout breakdown.",
     request=ValidateCouponSerializer,
     responses={
-        200: OpenApiResponse(description="Coupon validated successfully."),
+        200: OpenApiResponse(description="Checkout calculation returned successfully."),
         400: OpenApiResponse(description="Invalid or expired coupon."),
     },
 )
@@ -60,7 +60,7 @@ class ValidateCouponAPIView(APIView):
         serializer.is_valid(raise_exception=True)
 
         pricing_id = serializer.validated_data["pricing_id"]
-        coupon_code = serializer.validated_data["coupon_code"]
+        coupon_code = serializer.validated_data.get("coupon_code")
 
         pricing = PlanDurationPricing.objects.filter(id=pricing_id, is_active=True).select_related("plan").first()
         if not pricing:
@@ -75,9 +75,12 @@ class ValidateCouponAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        business_id = getattr(request, "business_id", None)
+        business = Business.objects.filter(id=business_id, is_active=True).first() if business_id else None
+
         try:
-            subtotal, discount, final_amount, coupon = BillingService.calculate_checkout_price(
-                pricing, coupon_code=coupon_code
+            subtotal, discount, prorated_credit, final_amount, coupon, proration_info = BillingService.calculate_checkout_price(
+                pricing, business=business, coupon_code=coupon_code
             )
         except ValueError as e:
             return Response(
@@ -85,16 +88,22 @@ class ValidateCouponAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        coupon_msg = f"Coupon '{coupon.code}' applied successfully!" if coupon else "Checkout calculation preview."
+        resp_data = {
+            "coupon_code": coupon.code if coupon else None,
+            "subtotal_amount": subtotal,
+            "discount_amount": discount,
+            "prorated_credit": prorated_credit,
+            "final_amount": final_amount,
+            "currency": "INR",
+        }
+        if proration_info:
+            resp_data["proration_details"] = proration_info
+
         return Response({
             "success": True,
-            "message": f"Coupon '{coupon.code}' applied successfully!",
-            "data": {
-                "coupon_code": coupon.code,
-                "subtotal_amount": subtotal,
-                "discount_amount": discount,
-                "final_amount": final_amount,
-                "currency": "INR",
-            }
+            "message": coupon_msg,
+            "data": resp_data,
         }, status=status.HTTP_200_OK)
 
 
@@ -143,8 +152,8 @@ class CreateRazorpayOrderAPIView(APIView):
             )
 
         try:
-            subtotal, discount, final_amount, coupon = BillingService.calculate_checkout_price(
-                pricing, coupon_code=coupon_code
+            subtotal, discount, prorated_credit, final_amount, coupon, proration_info = BillingService.calculate_checkout_price(
+                pricing, business=business, coupon_code=coupon_code
             )
         except ValueError as e:
             return Response(
@@ -152,7 +161,7 @@ class CreateRazorpayOrderAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # If 100% discount coupon applied (amount <= 0), activate subscription immediately without payment gateway
+        # If 100% discount / credit applied (amount <= 0), activate subscription immediately without payment gateway
         if final_amount <= Decimal("0.00"):
             order_id = f"free_{business.id.hex[:8]}_{timezone.now().strftime('%Y%m%d%H%M%S')}"
             transaction = PaymentTransaction.objects.create(
@@ -162,6 +171,7 @@ class CreateRazorpayOrderAPIView(APIView):
                 razorpay_order_id=order_id,
                 subtotal_amount=subtotal,
                 discount_amount=discount,
+                prorated_credit=prorated_credit,
                 final_amount=Decimal("0.00"),
                 currency="INR",
                 status=PaymentStatus.SUCCESS,
@@ -171,15 +181,23 @@ class CreateRazorpayOrderAPIView(APIView):
                 pricing=pricing,
                 transaction_obj=transaction,
             )
+            resp_data = {
+                "is_free": True,
+                "plan_name": subscription.plan.name,
+                "status": subscription.status,
+                "active_until": subscription.current_period_end,
+                "subtotal_amount": subtotal,
+                "discount_amount": discount,
+                "prorated_credit": prorated_credit,
+                "final_amount": Decimal("0.00"),
+            }
+            if proration_info:
+                resp_data["proration_details"] = proration_info
+
             return Response({
                 "success": True,
-                "message": f"Full discount applied! Your {pricing.plan.name} plan is now active.",
-                "data": {
-                    "is_free": True,
-                    "plan_name": subscription.plan.name,
-                    "status": subscription.status,
-                    "active_until": subscription.current_period_end,
-                }
+                "message": f"Upgrade applied successfully! Your {pricing.plan.name} plan is now active.",
+                "data": resp_data,
             }, status=status.HTTP_201_CREATED)
 
         # Call Razorpay Orders API
@@ -189,6 +207,7 @@ class CreateRazorpayOrderAPIView(APIView):
             "business_name": business.name,
             "plan_code": pricing.plan.code,
             "duration": pricing.get_duration_type_display(),
+            "prorated_credit": str(prorated_credit),
         }
 
         try:
@@ -214,6 +233,7 @@ class CreateRazorpayOrderAPIView(APIView):
             razorpay_order_id=order_id,
             subtotal_amount=subtotal,
             discount_amount=discount,
+            prorated_credit=prorated_credit,
             final_amount=final_amount,
             currency="INR",
             status=PaymentStatus.INITIATED,
@@ -221,19 +241,26 @@ class CreateRazorpayOrderAPIView(APIView):
 
         key_id = config("KEY_ID", default="")
 
+        resp_data = {
+            "razorpay_order_id": order_id,
+            "amount": final_amount,
+            "amount_paise": int(final_amount * Decimal("100")),
+            "currency": "INR",
+            "key_id": key_id,
+            "business_name": business.name,
+            "plan_name": pricing.plan.name,
+            "duration_display": pricing.get_duration_type_display(),
+            "subtotal_amount": subtotal,
+            "discount_amount": discount,
+            "prorated_credit": prorated_credit,
+        }
+        if proration_info:
+            resp_data["proration_details"] = proration_info
+
         return Response({
             "success": True,
             "message": "Order created successfully. Proceed to Razorpay Checkout.",
-            "data": {
-                "razorpay_order_id": order_id,
-                "amount": final_amount,
-                "amount_paise": int(final_amount * Decimal("100")),
-                "currency": "INR",
-                "key_id": key_id,
-                "business_name": business.name,
-                "plan_name": pricing.plan.name,
-                "duration_display": pricing.get_duration_type_display(),
-            }
+            "data": resp_data,
         }, status=status.HTTP_201_CREATED)
 
 
@@ -316,6 +343,7 @@ class VerifyRazorpayPaymentAPIView(APIView):
                 "status": subscription.status,
                 "active_until": subscription.current_period_end,
                 "amount_paid": transaction.final_amount,
+                "prorated_credit": transaction.prorated_credit,
             }
         }, status=status.HTTP_200_OK)
 

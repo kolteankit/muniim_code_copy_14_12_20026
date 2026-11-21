@@ -79,13 +79,100 @@ class RazorpayService:
 
 class BillingService:
     @classmethod
-    def calculate_checkout_price(cls, pricing: PlanDurationPricing, coupon_code: str = None) -> tuple[Decimal, Decimal, Decimal, DiscountCoupon | None]:
+    def calculate_prorated_credit(cls, business, new_plan) -> tuple[Decimal, dict]:
         """
-        Returns (subtotal, discount_amount, final_amount, coupon_obj)
+        Calculates the unused monetary value of the business's current subscription.
+        Returns (prorated_credit: Decimal, proration_info: dict).
+
+        Conditions for proration:
+        1. Business must have an ACTIVE subscription.
+        2. New plan is different from the current plan (plan switch / upgrade / downgrade).
+           If it's the SAME plan, it's a renewal (credit is 0 and days will be extended).
+        3. Current plan is not a free trial (trial has 0 paid monetary value).
+        4. Current period end is in the future.
+        """
+        if not business or not new_plan:
+            return Decimal("0.00"), {}
+
+        subscription = getattr(business, "subscription", None)
+        if not subscription:
+            subscription = Subscription.objects.filter(business=business).select_related("plan").first()
+
+        if not subscription or subscription.status != SubscriptionStatus.ACTIVE:
+            return Decimal("0.00"), {}
+
+        if subscription.plan_id == new_plan.id:
+            # Renewal of the same plan: no monetary credit, days will be extended
+            return Decimal("0.00"), {}
+
+        if subscription.plan.code == "trial":
+            # Free trial has zero paid monetary value
+            return Decimal("0.00"), {}
+
+        now = timezone.now()
+        if not subscription.current_period_end or subscription.current_period_end <= now:
+            return Decimal("0.00"), {}
+
+        # Determine start date of current cycle and calculate full calendar days
+        start_date = subscription.current_period_start or (subscription.current_period_end - timedelta(days=30))
+        total_days = max(1, (subscription.current_period_end.date() - start_date.date()).days)
+        remaining_days = max(0, (subscription.current_period_end.date() - now.date()).days)
+
+        if total_days <= 0 or remaining_days <= 0:
+            return Decimal("0.00"), {}
+
+        # Find the amount actually paid for the current subscription
+        last_tx = PaymentTransaction.objects.filter(
+            business=business,
+            subscription=subscription,
+            status=PaymentStatus.SUCCESS
+        ).order_by("-created_at").first()
+
+        if not last_tx:
+            last_tx = PaymentTransaction.objects.filter(
+                business=business,
+                status=PaymentStatus.SUCCESS
+            ).order_by("-created_at").first()
+
+        if last_tx and last_tx.final_amount > Decimal("0.00"):
+            paid_amount = last_tx.final_amount
+        else:
+            pricing_curr = PlanDurationPricing.objects.filter(plan=subscription.plan, is_active=True).first()
+            paid_amount = pricing_curr.upfront_price if pricing_curr else subscription.plan.price_amount
+
+        if paid_amount <= Decimal("0.00"):
+            return Decimal("0.00"), {}
+
+        # Day-based proration matching user's displayed remaining_days
+        daily_rate = paid_amount / Decimal(str(total_days))
+        credit = round(daily_rate * Decimal(str(remaining_days)), 2)
+        credit = min(credit, paid_amount)
+
+        proration_info = {
+            "previous_plan_code": subscription.plan.code,
+            "previous_plan_name": subscription.plan.name,
+            "paid_amount": paid_amount,
+            "total_days": total_days,
+            "remaining_days": remaining_days,
+            "prorated_credit": credit,
+        }
+        return credit, proration_info
+
+    @classmethod
+    def calculate_checkout_price(
+        cls,
+        pricing: PlanDurationPricing,
+        business=None,
+        coupon_code: str = None
+    ) -> tuple[Decimal, Decimal, Decimal, Decimal, DiscountCoupon | None, dict]:
+        """
+        Returns (subtotal, discount_amount, prorated_credit, final_amount, coupon_obj, proration_info)
         """
         subtotal = pricing.upfront_price
         discount = Decimal("0.00")
         coupon = None
+        prorated_credit = Decimal("0.00")
+        proration_info = {}
 
         if coupon_code:
             coupon = DiscountCoupon.objects.filter(code__iexact=coupon_code.strip()).first()
@@ -98,8 +185,16 @@ class BillingService:
 
             discount = coupon.calculate_discount(subtotal)
 
-        final_amount = max(Decimal("0.00"), subtotal - discount)
-        return subtotal, discount, final_amount, coupon
+        amount_after_coupon = max(Decimal("0.00"), subtotal - discount)
+
+        if business:
+            raw_credit, proration_info = cls.calculate_prorated_credit(business, pricing.plan)
+            prorated_credit = min(raw_credit, amount_after_coupon)
+            if proration_info:
+                proration_info["credit_applied"] = prorated_credit
+
+        final_amount = max(Decimal("0.00"), amount_after_coupon - prorated_credit)
+        return subtotal, discount, prorated_credit, final_amount, coupon, proration_info
 
     @classmethod
     def activate_or_extend_subscription(cls, business, pricing: PlanDurationPricing, transaction_obj: PaymentTransaction = None, **kwargs):
@@ -125,16 +220,29 @@ class BillingService:
             days_to_add = (
                 365 if months_to_add == 12 else (
                     730 if months_to_add == 24 else (
-                        1095 if months_to_add == 36 else months_to_add * 30
+                        1095 if months_to_add == 36 else (
+                            14 if months_to_add == 0 else months_to_add * 30
+                        )
                     )
                 )
             )
 
-            # If already active and current_period_end is in the future, extend from current_period_end
-            if subscription.status == SubscriptionStatus.ACTIVE and subscription.current_period_end and subscription.current_period_end > now:
+            # Check if this is a renewal (same plan) vs plan switch (upgrade/downgrade)
+            is_same_plan = (subscription.plan_id == pricing.plan_id)
+            is_active_and_future = (
+                subscription.status == SubscriptionStatus.ACTIVE and
+                subscription.current_period_end and
+                subscription.current_period_end > now
+            )
+
+            if is_active_and_future and is_same_plan:
+                # Same plan renewal: extend validity from current_period_end
                 start_date = subscription.current_period_start or now
                 end_date = subscription.current_period_end + timedelta(days=days_to_add)
             else:
+                # Plan switch (upgrade/downgrade) or new subscription:
+                # The remaining days of previous plan were already credited as money discount,
+                # so the new plan begins clean TODAY for the full purchased duration.
                 start_date = now
                 end_date = now + timedelta(days=days_to_add)
 
