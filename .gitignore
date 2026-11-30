@@ -8,3 +8,5 @@ media/
 *.log
 test_billing.html
 *.html.bak
+.agents/
+skills-lock.json

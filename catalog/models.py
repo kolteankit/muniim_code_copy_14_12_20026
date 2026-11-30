@@ -31,7 +31,7 @@ class Category(TenantModel):
 
 class Unit(TenantModel):
     name = models.CharField(max_length=50)
-    short_name = models.CharField(max_length=20)
+    short_name = models.CharField(max_length=20,blank=True,null=True)
 
     class Meta:
         ordering = ["name"]

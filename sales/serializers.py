@@ -81,6 +81,29 @@ class InvoiceItemSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Unit price cannot be negative.")
         return value
 
+    def validate_discount_amount(self, value):
+        if value < 0:
+            raise serializers.ValidationError("Discount amount cannot be negative.")
+        return value
+
+    def validate_tax_amount(self, value):
+        if value < 0:
+            raise serializers.ValidationError("Tax amount cannot be negative.")
+        return value
+
+    def validate(self, attrs):
+        quantity = attrs.get("quantity", getattr(self.instance, "quantity", 0))
+        unit_price = attrs.get("unit_price", getattr(self.instance, "unit_price", Decimal("0.00")))
+        discount_amount = attrs.get("discount_amount", getattr(self.instance, "discount_amount", Decimal("0.00")))
+        tax_amount = attrs.get("tax_amount", getattr(self.instance, "tax_amount", Decimal("0.00")))
+
+        gross = (quantity * unit_price) + tax_amount
+        if discount_amount > gross:
+            raise serializers.ValidationError({
+                "discount_amount": f"Discount amount ({discount_amount}) cannot exceed the gross line total ({gross})."
+            })
+        return attrs
+
     def get_extra_kwargs(self):
         extra_kwargs = super().get_extra_kwargs()
         if self.instance:
@@ -95,6 +118,19 @@ class InvoiceItemInputSerializer(serializers.Serializer):
     discount_amount = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, default=Decimal("0.00"), min_value=Decimal("0.00"))
     tax_amount = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, default=Decimal("0.00"), min_value=Decimal("0.00"))
     batch = serializers.UUIDField(required=False, allow_null=True, default=None, help_text="Optional batch UUID for batch-tracked items")
+
+    def validate(self, attrs):
+        quantity = attrs.get("quantity", 0)
+        unit_price = attrs.get("unit_price", Decimal("0.00"))
+        discount_amount = attrs.get("discount_amount", Decimal("0.00"))
+        tax_amount = attrs.get("tax_amount", Decimal("0.00"))
+
+        gross = (quantity * unit_price) + tax_amount
+        if discount_amount > gross:
+            raise serializers.ValidationError({
+                "discount_amount": f"Discount amount ({discount_amount}) cannot exceed the gross line total ({gross})."
+            })
+        return attrs
 
 
 class InvoiceSerializer(serializers.ModelSerializer):
@@ -152,6 +188,8 @@ class InvoiceSerializer(serializers.ModelSerializer):
         if request and hasattr(request, "business_id") and request.business_id:
             if str(value.business_id) != str(request.business_id):
                 raise serializers.ValidationError("Location does not belong to this business.")
+        if not value.is_active:
+            raise serializers.ValidationError("Selected location is inactive.")
         return value
 
     def validate_customer(self, value):
@@ -160,4 +198,6 @@ class InvoiceSerializer(serializers.ModelSerializer):
             if request and hasattr(request, "business_id") and request.business_id:
                 if str(value.business_id) != str(request.business_id):
                     raise serializers.ValidationError("Customer does not belong to this business.")
+            if not value.is_active:
+                raise serializers.ValidationError("Selected customer is inactive.")
         return value
