@@ -1,4 +1,51 @@
-from .models import Invoice, InvoiceItem, SaleStatus
+from .models import Invoice, InvoiceItem, InvoiceTax, SaleStatus, Tax
+
+
+class TaxRepository:
+    @staticmethod
+    def get_all(business_id, search=None):
+        queryset = Tax.objects.filter(
+            business_id=business_id,
+            is_active=True,
+        ).order_by("name", "rate")
+
+        if search:
+            queryset = queryset.filter(name__icontains=search)
+
+        return queryset
+
+    @staticmethod
+    def get_by_id(pk, business_id):
+        return Tax.objects.filter(
+            pk=pk,
+            business_id=business_id,
+            is_active=True,
+        ).first()
+
+    @staticmethod
+    def create(data, business_id, user=None):
+        data["business_id"] = business_id
+        if user:
+            data["created_by"] = user
+        return Tax.objects.create(**data)
+
+    @staticmethod
+    def update(tax, data, user=None):
+        for key, value in data.items():
+            setattr(tax, key, value)
+        if user:
+            tax.updated_by = user
+        tax.save()
+        return tax
+
+    @staticmethod
+    def delete(tax, user=None):
+        tax.is_active = False
+        update_fields = ["is_active", "updated_at"]
+        if user:
+            tax.updated_by = user
+            update_fields.append("updated_by")
+        tax.save(update_fields=update_fields)
 
 
 class InvoiceRepository:
@@ -7,7 +54,9 @@ class InvoiceRepository:
         queryset = Invoice.objects.filter(
             business_id=business_id,
             is_active=True,
-        ).select_related("customer", "location").prefetch_related("items__product", "items__batch").order_by("-invoice_date", "-created_at")
+        ).select_related("customer", "location").prefetch_related(
+            "items__product", "items__batch", "taxes__tax"
+        ).order_by("-invoice_date", "-created_at")
 
         if location_id:
             queryset = queryset.filter(location_id=location_id)
@@ -22,7 +71,9 @@ class InvoiceRepository:
             pk=pk,
             business_id=business_id,
             is_active=True,
-        ).select_related("customer", "location").prefetch_related("items__product", "items__batch").first()
+        ).select_related("customer", "location").prefetch_related(
+            "items__product", "items__batch", "taxes__tax"
+        ).first()
 
     @staticmethod
     def create(data, business_id, user=None):

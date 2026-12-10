@@ -482,4 +482,126 @@ class ForgotPasswordTests(TestCase):
         })
         self.assertEqual(r_resp.status_code, status.HTTP_400_BAD_REQUEST)
 
-
+
+class EmailNormalizationTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.register_url = '/api/auth/register/'
+        self.login_url = '/api/auth/login/'
+        self.me_url = '/api/auth/me/'
+
+    def test_register_lowercases_entire_email_and_blocks_case_variant_duplicates(self):
+        resp = self.client.post(
+            self.register_url,
+            {
+                "name": "Mixed Case User",
+                "email": "Ankit.Kolte@Gmail.COM",
+                "password": "StrongPassword123!",
+            },
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(resp.data["data"]["email"], "ankit.kolte@gmail.com")
+
+        user = User.objects.get(id=resp.data["data"]["id"])
+        self.assertEqual(user.email, "ankit.kolte@gmail.com")
+
+        # Attempting to register with a different case variant must fail with 400
+        dup_resp = self.client.post(
+            self.register_url,
+            {
+                "name": "Duplicate User",
+                "email": "ANKIT.KOLTE@gmail.com",
+                "password": "StrongPassword123!",
+            },
+            format="json",
+        )
+        self.assertEqual(dup_resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(User.objects.filter(email__iexact="ankit.kolte@gmail.com").count(), 1)
+
+    def test_login_succeeds_with_uppercase_or_mixed_case_email(self):
+        self.client.post(
+            self.register_url,
+            {
+                "name": "Case Login User",
+                "email": "CaseUser@Example.COM",
+                "password": "StrongPassword123!",
+            },
+            format="json",
+        )
+
+        login_resp = self.client.post(
+            self.login_url,
+            {
+                "email": "CASEUSER@example.com",
+                "password": "StrongPassword123!",
+            },
+            format="json",
+        )
+        self.assertEqual(login_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(login_resp.data["data"]["user"]["email"], "caseuser@example.com")
+
+        attempt = LoginAttempt.objects.latest("attempted_at")
+        self.assertTrue(attempt.is_success)
+        self.assertEqual(attempt.email, "caseuser@example.com")
+
+    def test_login_supports_legacy_mixed_case_user_in_db(self):
+        # Simulate pre-existing DB record created when local part retained uppercase letters
+        from django.contrib.auth.hashers import make_password
+        User.objects.bulk_create([
+            User(
+                name="Legacy Mixed User",
+                email="Legacy.Owner@Example.com",
+                password=make_password("StrongPassword123!"),
+                role="staff",
+                is_active=True,
+            )
+        ])
+
+        login_resp = self.client.post(
+            self.login_url,
+            {
+                "email": "legacy.owner@example.com",
+                "password": "StrongPassword123!",
+            },
+            format="json",
+        )
+        self.assertEqual(login_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(login_resp.data["data"]["user"]["email"], "Legacy.Owner@Example.com")
+
+    def test_create_user_and_profile_update_normalize_entire_email(self):
+        user1 = User.objects.create_user(
+            email="First.User@Domain.COM",
+            name="First",
+            password="StrongPassword123!",
+        )
+        self.assertEqual(user1.email, "first.user@domain.com")
+
+        user2 = User.objects.create_user(
+            email="Second.User@Domain.COM",
+            name="Second",
+            password="StrongPassword123!",
+        )
+        refresh = RefreshToken.for_user(user2)
+        self.client.cookies['access_token'] = str(refresh.access_token)
+
+        # Updating to a mixed-case version of user1's email must be rejected
+        dup_patch = self.client.patch(
+            self.me_url,
+            {"email": "FIRST.USER@domain.com"},
+            format="json",
+        )
+        self.assertEqual(dup_patch.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Updating to a new mixed-case email normalizes to lowercase
+        ok_patch = self.client.patch(
+            self.me_url,
+            {"email": "Updated.User@Domain.COM"},
+            format="json",
+        )
+        self.assertEqual(ok_patch.status_code, status.HTTP_200_OK)
+        self.assertEqual(ok_patch.data["data"]["user"]["email"], "updated.user@domain.com")
+        user2.refresh_from_db()
+        self.assertEqual(user2.email, "updated.user@domain.com")
+
+

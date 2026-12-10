@@ -1,13 +1,24 @@
 from rest_framework import serializers
-from .models import User
+from .models import User, UserManager
+
+
+def normalize_email_value(value):
+    return UserManager.normalize_email(value)
 
 
 class RegisterSerializer(serializers.ModelSerializer):
+    email = serializers.EmailField(required=True)
     password = serializers.CharField(write_only=True, min_length=6)
 
     class Meta:
         model = User
         fields = ['id', 'name', 'email', 'password']
+
+    def validate_email(self, value):
+        normalized = normalize_email_value(value)
+        if User.objects.filter(email__iexact=normalized).exists():
+            raise serializers.ValidationError("A user with this email already exists.")
+        return normalized
 
     def create(self, validated_data):
         user = User.objects.create_user(
@@ -36,9 +47,9 @@ class UserProfileUpdateSerializer(serializers.ModelSerializer):
         fields = ['name', 'phone', 'email']
 
     def validate_email(self, value):
-        normalized = value.strip().lower()
+        normalized = normalize_email_value(value)
         user = self.instance
-        if User.objects.filter(email=normalized).exclude(pk=user.pk).exists():
+        if User.objects.filter(email__iexact=normalized).exclude(pk=user.pk).exists():
             raise serializers.ValidationError("A user with this email already exists.")
         return normalized
 
@@ -124,7 +135,7 @@ class ForgotPasswordSendOTPSerializer(serializers.Serializer):
     email = serializers.EmailField(required=True, help_text="Registered account email address")
 
     def validate_email(self, value):
-        return value.strip().lower()
+        return normalize_email_value(value)
 
 
 class ForgotPasswordSendOTPResponseSerializer(serializers.Serializer):
@@ -137,7 +148,7 @@ class ForgotPasswordVerifyOTPSerializer(serializers.Serializer):
     otp = serializers.CharField(required=True, min_length=6, max_length=6, help_text="6-digit numeric verification code")
 
     def validate_email(self, value):
-        return value.strip().lower()
+        return normalize_email_value(value)
 
     def validate_otp(self, value):
         cleaned = value.strip()
@@ -165,4 +176,4 @@ class ForgotPasswordResetSerializer(serializers.Serializer):
 
 class ForgotPasswordResetResponseSerializer(serializers.Serializer):
     success = serializers.BooleanField(default=True)
-    message = serializers.CharField(default="Password has been reset successfully. Please log in with your new password.")
+    message = serializers.CharField(default="Password has been reset successfully. Please log in with your new password.")

@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from io import BytesIO
 import logging
 import os
@@ -13,7 +13,8 @@ from reportlab.lib.utils import ImageReader
 from catalog.models import Product
 from inventory.models import Batch, StockMovementType
 from inventory.services import record_stock_movement
-from .repositories import InvoiceRepository, InvoiceItemRepository
+from .models import DiscountType, InvoiceTax, Tax
+from .repositories import InvoiceRepository, InvoiceItemRepository, TaxRepository
 
 logger = logging.getLogger(__name__)
 MAX_BUSINESS_LOGO_BYTES = 5 * 1024 * 1024
@@ -74,6 +75,35 @@ def _fit_logo_dimensions(image, max_width, max_height):
     return image_width * scale, image_height * scale
 
 
+def _format_rate(rate):
+    normalized = Decimal(rate).normalize()
+    if normalized == normalized.to_integral():
+        return str(int(normalized))
+    return format(normalized, "f")
+
+
+class TaxService:
+    @staticmethod
+    def get_all_taxes(business_id, search=None):
+        return TaxRepository.get_all(business_id, search)
+
+    @staticmethod
+    def get_tax(pk, business_id):
+        return TaxRepository.get_by_id(pk, business_id)
+
+    @staticmethod
+    def create_tax(data, business_id, user=None):
+        return TaxRepository.create(data, business_id, user)
+
+    @staticmethod
+    def update_tax(tax, data, user=None):
+        return TaxRepository.update(tax, data, user)
+
+    @staticmethod
+    def delete_tax(tax, user=None):
+        return TaxRepository.delete(tax, user)
+
+
 class InvoiceService:
     @staticmethod
     def get_all_invoices(business_id, search=None, location_id=None):
@@ -84,12 +114,93 @@ class InvoiceService:
         return InvoiceRepository.get_by_id(pk, business_id)
 
     @staticmethod
+    def _validate_discount_fields(discount_type, discount_value):
+        if discount_value is None:
+            return
+        value = Decimal(discount_value)
+        if value < Decimal("0.00"):
+            raise DjangoValidationError("Discount value cannot be negative.")
+        if discount_type == DiscountType.PERCENTAGE and value > Decimal("100.00"):
+            raise DjangoValidationError("Discount percentage cannot exceed 100%.")
+
+    @staticmethod
+    def _resolve_taxes(taxes_data, business_id):
+        resolved = []
+        seen_names = set()
+        for entry in taxes_data:
+            tax_ref = entry.get("tax")
+            raw_name = (entry.get("name") or "").strip()
+            rate = entry.get("rate")
+
+            tax_obj = None
+            if tax_ref is not None:
+                if isinstance(tax_ref, Tax):
+                    tax_obj = tax_ref if tax_ref.is_active and str(tax_ref.business_id) == str(business_id) else None
+                else:
+                    tax_obj = TaxRepository.get_by_id(tax_ref, business_id)
+                if not tax_obj:
+                    raise DjangoValidationError(
+                        f"Tax '{tax_ref}' does not exist or does not belong to this business."
+                    )
+                resolved_name = raw_name or tax_obj.name
+                resolved_rate = Decimal(rate) if rate is not None else tax_obj.rate
+            else:
+                if not raw_name:
+                    raise DjangoValidationError("Tax name is required when no saved tax is selected.")
+                if rate is None:
+                    raise DjangoValidationError("Tax percentage rate is required when no saved tax is selected.")
+                resolved_name = raw_name
+                resolved_rate = Decimal(rate)
+
+            if resolved_rate < Decimal("0.00") or resolved_rate > Decimal("100.00"):
+                raise DjangoValidationError("Tax percentage must be between 0 and 100.")
+
+            name_key = resolved_name.lower()
+            if name_key in seen_names:
+                raise DjangoValidationError(
+                    f"Duplicate tax '{resolved_name}' on the same invoice is not allowed."
+                )
+            seen_names.add(name_key)
+            resolved.append((tax_obj, resolved_name, resolved_rate))
+        return resolved
+
+    @staticmethod
+    def _sync_invoice_taxes(invoice, taxes_data, business_id, user=None):
+        resolved_taxes = InvoiceService._resolve_taxes(taxes_data, business_id)
+        deactivate_kwargs = {"is_active": False}
+        if user:
+            deactivate_kwargs["updated_by"] = user
+        invoice.taxes.filter(is_active=True).update(**deactivate_kwargs)
+
+        for tax_obj, name, rate in resolved_taxes:
+            InvoiceTax.objects.create(
+                invoice=invoice,
+                tax=tax_obj,
+                name=name,
+                rate=rate,
+                created_by=user,
+            )
+
+    @staticmethod
     def create_invoice(data, business_id, user=None):
         from subscriptions.guards import SubscriptionGuard
         SubscriptionGuard.check_monthly_invoice_limit(business_id)
-        items_data = data.pop("items", None)
+        payload = dict(data)
+        items_data = payload.pop("items", None)
+        taxes_data = payload.pop("taxes", None)
+
+        discount_type = payload.get("discount_type") or DiscountType.FLAT
+        discount_value = payload.get("discount_value")
+        if discount_value is None:
+            discount_value = Decimal("0.00")
+        payload["discount_type"] = discount_type
+        payload["discount_value"] = discount_value
+        InvoiceService._validate_discount_fields(discount_type, discount_value)
+
         with transaction.atomic():
-            invoice = InvoiceRepository.create(data, business_id, user)
+            invoice = InvoiceRepository.create(payload, business_id, user)
+            if taxes_data:
+                InvoiceService._sync_invoice_taxes(invoice, taxes_data, business_id, user=user)
             if items_data:
                 for item_dict in items_data:
                     product_id = item_dict.get("product")
@@ -115,11 +226,39 @@ class InvoiceService:
                     }
                     InvoiceItemService.create_invoice_item(item_payload, business_id=business_id, user=user)
 
+            InvoiceService.recalculate_totals(invoice)
             return invoice
 
     @staticmethod
     def update_invoice(invoice, data, user=None):
-        return InvoiceRepository.update(invoice, data, user)
+        payload = dict(data)
+        items_data = payload.pop("items", None)
+        if items_data:
+            raise DjangoValidationError(
+                "Line items cannot be modified via invoice update; use /api/invoice-items/ instead."
+            )
+
+        has_taxes = "taxes" in payload
+        taxes_data = payload.pop("taxes", None)
+
+        effective_discount_type = payload.get("discount_type", invoice.discount_type) or DiscountType.FLAT
+        effective_discount_value = payload.get("discount_value", invoice.discount_value)
+        if effective_discount_value is None:
+            effective_discount_value = Decimal("0.00")
+        if "discount_type" in payload:
+            payload["discount_type"] = effective_discount_type
+        if "discount_value" in payload:
+            payload["discount_value"] = effective_discount_value
+        InvoiceService._validate_discount_fields(effective_discount_type, effective_discount_value)
+
+        with transaction.atomic():
+            invoice = InvoiceRepository.update(invoice, payload, user)
+            if has_taxes:
+                InvoiceService._sync_invoice_taxes(
+                    invoice, taxes_data or [], invoice.business_id, user=user
+                )
+            InvoiceService.recalculate_totals(invoice)
+            return invoice
 
     @staticmethod
     def delete_invoice(invoice, user=None):
@@ -155,27 +294,57 @@ class InvoiceService:
             if hasattr(invoice, "prescriptions"):
                 invoice.prescriptions.update(invoice=None)
 
+            deactivate_kwargs = {"is_active": False}
+            if user:
+                deactivate_kwargs["updated_by"] = user
+            invoice.taxes.filter(is_active=True).update(**deactivate_kwargs)
+
             InvoiceRepository.delete(invoice)
 
     @staticmethod
     def recalculate_totals(invoice):
         items = invoice.items.filter(is_active=True)
-        subtotal = Decimal("0.00")
-        discount = Decimal("0.00")
-        tax = Decimal("0.00")
-        total = Decimal("0.00")
+        items_subtotal = Decimal("0.00")
+        items_discount = Decimal("0.00")
+        items_tax = Decimal("0.00")
 
         for item in items:
-            subtotal += (item.quantity * item.unit_price)
-            discount += item.discount_amount
-            tax += item.tax_amount
-            total += item.line_total
+            items_subtotal += (Decimal(item.quantity) * Decimal(item.unit_price))
+            items_discount += Decimal(item.discount_amount)
+            items_tax += Decimal(item.tax_amount)
 
-        invoice.subtotal = subtotal
-        invoice.discount_amount = discount
-        invoice.tax_amount = tax
-        invoice.total_amount = total
+        net_after_item_discount = max(Decimal("0.00"), items_subtotal - items_discount)
+
+        discount_value = Decimal(invoice.discount_value or 0)
+        if invoice.discount_type == DiscountType.PERCENTAGE:
+            bill_discount = (net_after_item_discount * discount_value / Decimal("100")).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+        else:
+            bill_discount = min(discount_value, net_after_item_discount)
+
+        taxable_amount = max(Decimal("0.00"), net_after_item_discount - bill_discount)
+
+        bill_tax_total = Decimal("0.00")
+        for inv_tax in invoice.taxes.filter(is_active=True):
+            computed_tax = (taxable_amount * Decimal(inv_tax.rate) / Decimal("100")).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            if inv_tax.amount != computed_tax:
+                inv_tax.amount = computed_tax
+                inv_tax.save(update_fields=["amount", "updated_at"])
+            bill_tax_total += computed_tax
+
+        invoice.subtotal = items_subtotal
+        invoice.discount_amount = items_discount + bill_discount
+        invoice.tax_amount = items_tax + bill_tax_total
+        invoice.total_amount = taxable_amount + items_tax + bill_tax_total
         invoice.save(update_fields=["subtotal", "discount_amount", "tax_amount", "total_amount", "updated_at"])
+
+        if hasattr(invoice, "_prefetched_objects_cache"):
+            invoice._prefetched_objects_cache.pop("taxes", None)
+            invoice._prefetched_objects_cache.pop("items", None)
+
         return invoice
 
     @staticmethod
@@ -404,32 +573,35 @@ class InvoiceService:
         pdf.setFillColorRGB(0, 0, 0)
         pdf.setFont("Helvetica-Bold", 10)
         pdf.drawString(55, y, "Product / Description")
-        pdf.drawString(250, y, "Qty")
-        pdf.drawString(300, y, "Price")
-        pdf.drawString(370, y, "Discount")
-        pdf.drawString(440, y, "Tax")
-        pdf.drawString(495, y, "Total")
+        pdf.drawRightString(360, y, "Qty")
+        pdf.drawRightString(445, y, "Price")
+        pdf.drawRightString(540, y, "Total")
         y -= 18
 
         # Line Items
         pdf.setFont("Helvetica", 9)
-        for item in invoice.items.filter(is_active=True).select_related("product", "batch"):
+        active_items = list(invoice.items.filter(is_active=True).select_related("product", "batch"))
+        items_discount = Decimal("0.00")
+        items_tax = Decimal("0.00")
+        for item in active_items:
+            items_discount += Decimal(item.discount_amount)
+            items_tax += Decimal(item.tax_amount)
             prod_name = item.product.name if item.product else "Item"
             if item.batch:
                 prod_name = f"{prod_name} (B:{item.batch.batch_number} Exp:{item.batch.expiry_date})"
-            pdf.drawString(55, y, prod_name[:36])
-            pdf.drawString(250, y, str(item.quantity))
-            pdf.drawString(300, y, str(item.unit_price))
-            pdf.drawString(370, y, str(item.discount_amount))
-            pdf.drawString(440, y, str(item.tax_amount))
-            pdf.drawString(495, y, str(item.line_total))
+            pdf.drawString(55, y, prod_name[:46])
+            pdf.drawRightString(360, y, str(item.quantity))
+            pdf.drawRightString(445, y, f"{item.unit_price:.2f}")
+            pdf.drawRightString(540, y, f"{item.line_total:.2f}")
             y -= 16
             if y < 130:
                 pdf.showPage()
                 y = 800
 
-        # Ensure there is enough vertical room for Totals + QR + Footer on this page
-        if y < 190:
+        active_taxes = list(invoice.taxes.filter(is_active=True))
+        # Ensure there is enough vertical room for Totals + Selected Taxes + QR + Footer on this page
+        required_bottom = 190 + (len(active_taxes) * 14)
+        if y < required_bottom:
             pdf.showPage()
             y = 800
 
@@ -469,20 +641,39 @@ class InvoiceService:
         # Draw Totals on right side
         pdf.setFillColorRGB(0, 0, 0)
         pdf.setFont("Helvetica", 9)
-        pdf.drawString(370, y, "Subtotal:")
+        pdf.drawString(320, y, "Subtotal:")
         pdf.drawRightString(545, y, f"{invoice.subtotal:.2f}")
         y -= 14
         if invoice.discount_amount > 0:
-            pdf.drawString(370, y, "Discount:")
+            if (
+                invoice.discount_type == DiscountType.PERCENTAGE
+                and invoice.discount_value > 0
+                and items_discount == Decimal("0.00")
+            ):
+                discount_label = f"Discount ({_format_rate(invoice.discount_value)}%):"
+            else:
+                discount_label = "Discount:"
+            pdf.drawString(320, y, discount_label)
             pdf.drawRightString(545, y, f"-{invoice.discount_amount:.2f}")
             y -= 14
-        if invoice.tax_amount > 0:
-            pdf.drawString(370, y, "Tax:")
+
+        if active_taxes:
+            for inv_tax in active_taxes:
+                tax_label = f"{inv_tax.name} ({_format_rate(inv_tax.rate)}%):"
+                pdf.drawString(320, y, tax_label[:32])
+                pdf.drawRightString(545, y, f"+{inv_tax.amount:.2f}")
+                y -= 14
+            if items_tax > Decimal("0.00"):
+                pdf.drawString(320, y, "Item Tax:")
+                pdf.drawRightString(545, y, f"+{items_tax:.2f}")
+                y -= 14
+        elif invoice.tax_amount > 0:
+            pdf.drawString(320, y, "Tax:")
             pdf.drawRightString(545, y, f"+{invoice.tax_amount:.2f}")
             y -= 14
 
         pdf.setFont("Helvetica-Bold", 11)
-        pdf.drawString(370, y, "Grand Total:")
+        pdf.drawString(320, y, "Grand Total:")
         pdf.drawRightString(545, y, f"{invoice.total_amount:.2f}")
         y -= 25
 

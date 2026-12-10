@@ -6,6 +6,8 @@ from .views import (
     InvoiceListCreateAPIView,
     InvoicePDFAPIView,
     InvoiceSettingsAPIView,
+    TaxDetailAPIView,
+    TaxListCreateAPIView,
 )
 
 urlpatterns = [
@@ -14,6 +16,18 @@ urlpatterns = [
         "invoice-settings/",
         InvoiceSettingsAPIView.as_view(),
         name="invoice-settings",
+    ),
+
+    # Taxes
+    path(
+        "taxes/",
+        TaxListCreateAPIView.as_view(),
+        name="tax-list-create",
+    ),
+    path(
+        "taxes/<uuid:pk>/",
+        TaxDetailAPIView.as_view(),
+        name="tax-detail",
     ),
 
     # Invoice APIs

@@ -7,7 +7,7 @@ from accounts.models import User
 from tenants.models import Business, BusinessMember, Location, MemberRole, IndustryType
 from catalog.models import Category, Unit, Product
 from partners.models import Customer
-from sales.models import Invoice, InvoiceItem, SaleStatus
+from sales.models import DiscountType, Invoice, InvoiceItem, InvoiceTax, SaleStatus, Tax
 from sales.services import InvoiceService, InvoiceItemService
 from inventory.models import StockBalance, StockMovementType
 from inventory.services import record_stock_movement
@@ -794,6 +794,471 @@ class SalesMultiTenantTests(TestCase):
         res_del_inv = self.client.delete(f"/api/invoices/{inv_id}/", HTTP_X_BUSINESS_ID=str(self.biz.id))
         self.assertEqual(res_del_inv.status_code, status.HTTP_403_FORBIDDEN)
         self.assertTrue(Invoice.objects.filter(id=inv_id, is_active=True).exists())
+
+    @staticmethod
+    def _extract_pdf_text_bytes(pdf_bytes):
+        import base64
+        import re
+        import zlib
+
+        parts = [pdf_bytes]
+        for match in re.finditer(rb"stream\r?\n(.*?)endstream", pdf_bytes, re.DOTALL):
+            raw_stream = match.group(1).strip()
+            for candidate in (
+                raw_stream,
+                base64.a85decode(raw_stream[:-2] if raw_stream.endswith(b"~>") else raw_stream),
+            ):
+                try:
+                    parts.append(zlib.decompress(candidate))
+                    break
+                except zlib.error:
+                    continue
+        return b"\n".join(parts).decode("latin1", errors="ignore")
+
+    def test_tax_master_crud_permissions_and_isolation(self):
+        # 1. Owner creates multiple taxes including different rates for same tax name
+        res_cgst = self.client.post(
+            "/api/taxes/",
+            {"name": "CGST", "rate": "2.50", "description": "Central GST 2.5%"},
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_cgst.status_code, status.HTTP_201_CREATED)
+        cgst_id = res_cgst.data["id"]
+
+        res_cgst_high = self.client.post(
+            "/api/taxes/",
+            {"name": "CGST", "rate": "9.00"},
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_cgst_high.status_code, status.HTTP_201_CREATED)
+
+        # 2. Duplicate (case-insensitive name + same rate) rejected
+        res_dup = self.client.post(
+            "/api/taxes/",
+            {"name": "cgst", "rate": "2.50"},
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_dup.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 3. Invalid percentage rejected
+        res_bad = self.client.post(
+            "/api/taxes/",
+            {"name": "IGST", "rate": "105.00"},
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_bad.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 4. Staff member can read taxes but cannot create/edit/delete
+        staff_user = User.objects.create_user(email="staff@test.com", name="Staff", password="password123")
+        BusinessMember.objects.create(business=self.biz, user=staff_user, role=MemberRole.STAFF)
+        staff_client = APIClient()
+        staff_client.force_authenticate(user=staff_user)
+
+        res_staff_list = staff_client.get("/api/taxes/?search=cgst", HTTP_X_BUSINESS_ID=str(self.biz.id))
+        self.assertEqual(res_staff_list.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_staff_list.data["count"], 2)
+
+        res_staff_post = staff_client.post(
+            "/api/taxes/",
+            {"name": "SGST", "rate": "2.50"},
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_staff_post.status_code, status.HTTP_403_FORBIDDEN)
+
+        # 5. Another tenant cannot access Biz A's taxes
+        other_user = User.objects.create_user(email="other@test.com", name="Other", password="password123")
+        other_biz = Business.objects.create(name="Other Biz", owner=other_user, industry_type=IndustryType.GENERAL_RETAIL)
+        BusinessMember.objects.create(business=other_biz, user=other_user, role=MemberRole.OWNER)
+        other_client = APIClient()
+        other_client.force_authenticate(user=other_user)
+
+        res_other = other_client.get(f"/api/taxes/{cgst_id}/", HTTP_X_BUSINESS_ID=str(other_biz.id))
+        self.assertEqual(res_other.status_code, status.HTTP_404_NOT_FOUND)
+
+        # 6. Owner updates and soft-deletes tax
+        res_patch = self.client.patch(
+            f"/api/taxes/{cgst_id}/",
+            {"rate": "3.00"},
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_patch.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_patch.data["rate"], "3.00")
+
+        res_del = self.client.delete(f"/api/taxes/{cgst_id}/", HTTP_X_BUSINESS_ID=str(self.biz.id))
+        self.assertEqual(res_del.status_code, status.HTTP_200_OK)
+        self.assertFalse(Tax.objects.get(id=cgst_id).is_active)
+
+    def test_invoice_percentage_discount_and_saved_taxes_snapshot(self):
+        cgst = Tax.objects.create(business=self.biz, name="CGST", rate=Decimal("2.50"))
+        sgst = Tax.objects.create(business=self.biz, name="SGST", rate=Decimal("2.50"))
+
+        res = self.client.post(
+            "/api/invoices/",
+            {
+                "location": str(self.location.id),
+                "customer": str(self.customer.id),
+                "invoice_date": "2026-10-01",
+                "discount_type": DiscountType.PERCENTAGE,
+                "discount_value": "10.00",
+                "taxes": [
+                    {"tax": str(cgst.id)},
+                    {"tax": str(sgst.id)},
+                ],
+                "items": [
+                    {
+                        "product": str(self.product.id),
+                        "quantity": 4,
+                        "unit_price": "25.00",
+                    }
+                ],
+            },
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        inv_id = res.data["id"]
+
+        self.assertEqual(res.data["subtotal"], "100.00")
+        self.assertEqual(res.data["discount_type"], "PERCENTAGE")
+        self.assertEqual(res.data["discount_value"], "10.00")
+        self.assertEqual(res.data["discount_amount"], "10.00")
+        self.assertEqual(res.data["taxable_amount"], "90.00")
+        self.assertEqual(res.data["tax_amount"], "4.50")
+        self.assertEqual(res.data["total_amount"], "94.50")
+        self.assertEqual(len(res.data["taxes"]), 2)
+        self.assertEqual(res.data["taxes"][0]["name"], "CGST")
+        self.assertEqual(res.data["taxes"][0]["rate"], "2.50")
+        self.assertEqual(res.data["taxes"][0]["amount"], "2.25")
+        self.assertEqual(res.data["taxes"][1]["name"], "SGST")
+        self.assertEqual(res.data["taxes"][1]["rate"], "2.50")
+        self.assertEqual(res.data["taxes"][1]["amount"], "2.25")
+
+        # Editing or deleting preset Tax must not alter existing invoice snapshot
+        cgst.rate = Decimal("9.00")
+        cgst.save(update_fields=["rate"])
+        sgst.is_active = False
+        sgst.save(update_fields=["is_active"])
+
+        res_get = self.client.get(f"/api/invoices/{inv_id}/", HTTP_X_BUSINESS_ID=str(self.biz.id))
+        self.assertEqual(res_get.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_get.data["tax_amount"], "4.50")
+        self.assertEqual(res_get.data["taxes"][0]["rate"], "2.50")
+
+    def test_invoice_flat_discount_custom_taxes_and_two_step_recalculation(self):
+        # 1. Create header with flat discount and custom inline taxes before adding items
+        res_inv = self.client.post(
+            "/api/invoices/",
+            {
+                "location": str(self.location.id),
+                "customer": str(self.customer.id),
+                "invoice_date": "2026-10-02",
+                "discount_type": DiscountType.FLAT,
+                "discount_value": "20.00",
+                "taxes": [
+                    {"name": "IGST", "rate": "3.00"},
+                    {"name": "CESS", "rate": "1.50"},
+                ],
+            },
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_inv.status_code, status.HTTP_201_CREATED)
+        inv_id = res_inv.data["id"]
+        self.assertEqual(res_inv.data["subtotal"], "0.00")
+        self.assertEqual(res_inv.data["total_amount"], "0.00")
+        self.assertEqual(len(res_inv.data["taxes"]), 2)
+
+        # 2. Add first item (4 * 30 = 120; -20 = 100 taxable; 3% + 1.5% = 4.50; total = 104.50)
+        res_item1 = self.client.post(
+            "/api/invoice-items/",
+            {
+                "invoice": inv_id,
+                "product": str(self.product.id),
+                "quantity": 4,
+                "unit_price": "30.00",
+            },
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_item1.status_code, status.HTTP_201_CREATED)
+
+        res_get = self.client.get(f"/api/invoices/{inv_id}/", HTTP_X_BUSINESS_ID=str(self.biz.id))
+        self.assertEqual(res_get.data["subtotal"], "120.00")
+        self.assertEqual(res_get.data["discount_amount"], "20.00")
+        self.assertEqual(res_get.data["taxable_amount"], "100.00")
+        self.assertEqual(res_get.data["tax_amount"], "4.50")
+        self.assertEqual(res_get.data["total_amount"], "104.50")
+
+        # 3. Add second item (2 * 50 = 100 -> subtotal 220, taxable 200, tax 9.00, total 209.00)
+        res_item2 = self.client.post(
+            "/api/invoice-items/",
+            {
+                "invoice": inv_id,
+                "product": str(self.product.id),
+                "quantity": 2,
+                "unit_price": "50.00",
+            },
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_item2.status_code, status.HTTP_201_CREATED)
+        item2_id = res_item2.data["id"]
+
+        res_get2 = self.client.get(f"/api/invoices/{inv_id}/", HTTP_X_BUSINESS_ID=str(self.biz.id))
+        self.assertEqual(res_get2.data["subtotal"], "220.00")
+        self.assertEqual(res_get2.data["tax_amount"], "9.00")
+        self.assertEqual(res_get2.data["total_amount"], "209.00")
+
+        # 4. Delete second item -> recalculates back to 104.50
+        res_del_item = self.client.delete(
+            f"/api/invoice-items/{item2_id}/",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_del_item.status_code, status.HTTP_204_NO_CONTENT)
+
+        res_get3 = self.client.get(f"/api/invoices/{inv_id}/", HTTP_X_BUSINESS_ID=str(self.biz.id))
+        self.assertEqual(res_get3.data["subtotal"], "120.00")
+        self.assertEqual(res_get3.data["tax_amount"], "4.50")
+        self.assertEqual(res_get3.data["total_amount"], "104.50")
+
+    def test_invoice_patch_updates_discount_and_replaces_or_clears_taxes(self):
+        res_inv = self.client.post(
+            "/api/invoices/",
+            {
+                "location": str(self.location.id),
+                "customer": str(self.customer.id),
+                "invoice_date": "2026-10-03",
+                "taxes": [{"name": "IGST", "rate": "5.00"}],
+                "items": [
+                    {
+                        "product": str(self.product.id),
+                        "quantity": 2,
+                        "unit_price": "100.00",
+                    }
+                ],
+            },
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_inv.status_code, status.HTTP_201_CREATED)
+        inv_id = res_inv.data["id"]
+        self.assertEqual(res_inv.data["total_amount"], "210.00")
+
+        # Update discount + switch IGST 5% -> CGST 2.5% + SGST 2.5%
+        res_patch = self.client.patch(
+            f"/api/invoices/{inv_id}/",
+            {
+                "discount_type": DiscountType.PERCENTAGE,
+                "discount_value": "25.00",
+                "taxes": [
+                    {"name": "CGST", "rate": "2.50"},
+                    {"name": "SGST", "rate": "2.50"},
+                ],
+            },
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_patch.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_patch.data["discount_amount"], "50.00")
+        self.assertEqual(res_patch.data["taxable_amount"], "150.00")
+        self.assertEqual(res_patch.data["tax_amount"], "7.50")
+        self.assertEqual(res_patch.data["total_amount"], "157.50")
+        self.assertEqual([t["name"] for t in res_patch.data["taxes"]], ["CGST", "SGST"])
+
+        # Clear all taxes
+        res_clear = self.client.patch(
+            f"/api/invoices/{inv_id}/",
+            {"taxes": []},
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_clear.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_clear.data["taxes"], [])
+        self.assertEqual(res_clear.data["tax_amount"], "0.00")
+        self.assertEqual(res_clear.data["total_amount"], "150.00")
+
+    def test_invoice_discount_and_tax_validations(self):
+        # Percentage discount > 100
+        res_pct = self.client.post(
+            "/api/invoices/",
+            {
+                "location": str(self.location.id),
+                "customer": str(self.customer.id),
+                "invoice_date": "2026-10-04",
+                "discount_type": DiscountType.PERCENTAGE,
+                "discount_value": "101.00",
+            },
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_pct.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Flat discount > items subtotal
+        res_flat = self.client.post(
+            "/api/invoices/",
+            {
+                "location": str(self.location.id),
+                "customer": str(self.customer.id),
+                "invoice_date": "2026-10-04",
+                "discount_type": DiscountType.FLAT,
+                "discount_value": "150.00",
+                "items": [
+                    {
+                        "product": str(self.product.id),
+                        "quantity": 1,
+                        "unit_price": "100.00",
+                    }
+                ],
+            },
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_flat.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Duplicate tax names on same invoice
+        res_dup_tax = self.client.post(
+            "/api/invoices/",
+            {
+                "location": str(self.location.id),
+                "customer": str(self.customer.id),
+                "invoice_date": "2026-10-04",
+                "taxes": [
+                    {"name": "CGST", "rate": "2.50"},
+                    {"name": "cgst", "rate": "3.00"},
+                ],
+            },
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_dup_tax.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Missing tax name/rate when no saved tax selected
+        res_missing = self.client.post(
+            "/api/invoices/",
+            {
+                "location": str(self.location.id),
+                "customer": str(self.customer.id),
+                "invoice_date": "2026-10-04",
+                "taxes": [{"name": "CGST"}],
+            },
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_missing.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Cross-tenant saved tax rejected
+        other_user = User.objects.create_user(email="taxowner@test.com", name="Tax Owner", password="password123")
+        other_biz = Business.objects.create(name="Tax Biz", owner=other_user, industry_type=IndustryType.GENERAL_RETAIL)
+        other_tax = Tax.objects.create(business=other_biz, name="VAT", rate=Decimal("5.00"))
+        res_cross = self.client.post(
+            "/api/invoices/",
+            {
+                "location": str(self.location.id),
+                "customer": str(self.customer.id),
+                "invoice_date": "2026-10-04",
+                "taxes": [{"tax": str(other_tax.id)}],
+            },
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_cross.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_invoice_pdf_renders_clean_table_and_selected_taxes(self):
+        res_inv = self.client.post(
+            "/api/invoices/",
+            {
+                "location": str(self.location.id),
+                "customer": str(self.customer.id),
+                "invoice_date": "2026-10-05",
+                "discount_type": DiscountType.PERCENTAGE,
+                "discount_value": "10.00",
+                "taxes": [
+                    {"name": "CGST", "rate": "2.50"},
+                    {"name": "SGST", "rate": "2.50"},
+                ],
+                "items": [
+                    {
+                        "product": str(self.product.id),
+                        "quantity": 4,
+                        "unit_price": "20.00",
+                    }
+                ],
+            },
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_inv.status_code, status.HTTP_201_CREATED)
+        inv_id = res_inv.data["id"]
+
+        res_pdf = self.client.get(
+            f"/api/invoices/{inv_id}/pdf/",
+            HTTP_ACCEPT="application/pdf",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_pdf.status_code, status.HTTP_200_OK)
+        pdf_bytes = res_pdf.getvalue()
+        self.assertTrue(pdf_bytes.startswith(b"%PDF-"))
+
+        pdf_text = self._extract_pdf_text_bytes(pdf_bytes)
+        self.assertIn("Product / Description", pdf_text)
+        self.assertIn("Qty", pdf_text)
+        self.assertIn("Price", pdf_text)
+        self.assertIn("Total", pdf_text)
+        # Item table no longer has Discount or Tax columns
+        self.assertNotIn("(Discount) Tj", pdf_text)
+        self.assertNotIn("(Tax) Tj", pdf_text)
+        # Summary shows bill-level discount and each selected tax instead of generic Tax:
+        self.assertIn("Subtotal:", pdf_text)
+        self.assertIn("80.00", pdf_text)
+        self.assertIn("Discount \\(10%\\):", pdf_text)
+        self.assertIn("-8.00", pdf_text)
+        self.assertIn("CGST \\(2.5%\\):", pdf_text)
+        self.assertIn("SGST \\(2.5%\\):", pdf_text)
+        self.assertIn("+1.80", pdf_text)
+        self.assertNotIn("(Tax:) Tj", pdf_text)
+        self.assertIn("Grand Total:", pdf_text)
+        self.assertIn("75.60", pdf_text)
+
+        # Also verify FLAT discount + IGST formatting on PDF
+        res_inv_flat = self.client.post(
+            "/api/invoices/",
+            {
+                "location": str(self.location.id),
+                "customer": str(self.customer.id),
+                "invoice_date": "2026-10-06",
+                "discount_type": DiscountType.FLAT,
+                "discount_value": "10.00",
+                "taxes": [{"name": "IGST", "rate": "3.00"}],
+                "items": [
+                    {
+                        "product": str(self.product.id),
+                        "quantity": 1,
+                        "unit_price": "110.00",
+                    }
+                ],
+            },
+            format="json",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_inv_flat.status_code, status.HTTP_201_CREATED)
+        res_pdf_flat = self.client.get(
+            f"/api/invoices/{res_inv_flat.data['id']}/pdf/",
+            HTTP_ACCEPT="application/pdf",
+            HTTP_X_BUSINESS_ID=str(self.biz.id),
+        )
+        self.assertEqual(res_pdf_flat.status_code, status.HTTP_200_OK)
+        flat_pdf_text = self._extract_pdf_text_bytes(res_pdf_flat.getvalue())
+        self.assertIn("(Discount:) Tj", flat_pdf_text)
+        self.assertIn("-10.00", flat_pdf_text)
+        self.assertIn("IGST \\(3%\\):", flat_pdf_text)
+        self.assertIn("+3.00", flat_pdf_text)
+        self.assertIn("103.00", flat_pdf_text)
 
 
 

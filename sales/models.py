@@ -1,5 +1,6 @@
 import uuid
 import datetime
+from decimal import Decimal
 from django.db import models
 from django.db.models import Q
 from core.models import AuditModel, TenantModel
@@ -16,6 +17,11 @@ class SaleStatus(models.TextChoices):
     COMPLETED = "COMPLETED", "Completed"
     DRAFT = "DRAFT", "Draft"
     CANCELLED = "CANCELLED", "Cancelled"
+
+
+class DiscountType(models.TextChoices):
+    PERCENTAGE = "PERCENTAGE", "Percentage"
+    FLAT = "FLAT", "Flat"
 
 
 class LogoPosition(models.TextChoices):
@@ -81,6 +87,26 @@ class InvoiceSettings(models.Model):
         return f"Invoice Settings ({self.business.name})"
 
 
+class Tax(TenantModel):
+    """Reusable tenant-scoped tax rate preset (e.g. CGST 2.5%, SGST 2.5%, IGST 5%)."""
+    name = models.CharField(max_length=50)
+    rate = models.DecimalField(max_digits=5, decimal_places=2)
+    description = models.CharField(max_length=255, blank=True, null=True)
+
+    class Meta:
+        ordering = ["name", "rate"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["business", "name", "rate"],
+                condition=Q(is_active=True),
+                name="unique_active_tax_per_business",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.name} ({self.rate}%)"
+
+
 class Invoice(TenantModel):
     location = models.ForeignKey(
         "tenants.Location",
@@ -103,6 +129,16 @@ class Invoice(TenantModel):
         max_digits=12,
         decimal_places=2,
         default=0,
+    )
+    discount_type = models.CharField(
+        max_length=20,
+        choices=DiscountType.choices,
+        default=DiscountType.FLAT,
+    )
+    discount_value = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal("0.00"),
     )
     discount_amount = models.DecimalField(
         max_digits=12,
@@ -177,6 +213,11 @@ class Invoice(TenantModel):
             )
         super().save(*args, **kwargs)
 
+    @property
+    def taxable_amount(self):
+        """Subtotal minus total discount applied before bill-level taxes."""
+        return max(Decimal("0.00"), Decimal(self.subtotal) - Decimal(self.discount_amount))
+
     def __str__(self):
         return f"{self.invoice_number} ({self.total_amount})"
 
@@ -229,3 +270,36 @@ class InvoiceItem(AuditModel):
 
     def __str__(self):
         return f"{self.invoice.invoice_number} - {self.product.name} (x{self.quantity})"
+
+
+class InvoiceTax(AuditModel):
+    """Snapshot of a tax rate applied to a specific invoice."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    invoice = models.ForeignKey(
+        Invoice,
+        on_delete=models.CASCADE,
+        related_name="taxes",
+    )
+    tax = models.ForeignKey(
+        Tax,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="invoice_taxes",
+    )
+    name = models.CharField(max_length=50)
+    rate = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+    )
+    amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal("0.00"),
+    )
+
+    class Meta:
+        ordering = ["created_at"]
+
+    def __str__(self):
+        return f"{self.invoice.invoice_number} - {self.name} ({self.rate}%)"

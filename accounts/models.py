@@ -4,10 +4,15 @@ from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, Permis
 
 
 class UserManager(BaseUserManager):
+    @classmethod
+    def normalize_email(cls, email):
+        return (email or "").strip().lower()
+
     def create_user(self, email, name, password=None, role='staff', **extra_fields):
-        if not email:
+        normalized_email = self.normalize_email(email)
+        if not normalized_email:
             raise ValueError('Email is required')
-        user = self.model(email=self.normalize_email(email), name=name, role=role, **extra_fields)
+        user = self.model(email=normalized_email, name=name, role=role, **extra_fields)
         user.set_password(password)   # handles hashing (PBKDF2) automatically
         user.save(using=self._db)
         return user
@@ -36,6 +41,12 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     USERNAME_FIELD = 'email'
     REQUIRED_FIELDS = ['name']
+
+    def save(self, *args, **kwargs):
+        update_fields = kwargs.get('update_fields')
+        if self.email and (update_fields is None or 'email' in update_fields):
+            self.email = UserManager.normalize_email(self.email)
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return self.email
@@ -84,4 +95,4 @@ class PasswordResetOTP(models.Model):
         return timezone.now() > self.expires_at
 
     def __str__(self):
-        return f"OTP for {self.user.email} (verified={self.is_verified}, used={self.is_used})"
+        return f"OTP for {self.user.email} (verified={self.is_verified}, used={self.is_used})"

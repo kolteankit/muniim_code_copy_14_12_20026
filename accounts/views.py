@@ -74,6 +74,12 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
     username_field = 'email'
 
     def validate(self, attrs):
+        raw_email = User.objects.normalize_email(attrs.get(self.username_field))
+        matched_user = (
+            User.objects.filter(email=raw_email).first()
+            or User.objects.filter(email__iexact=raw_email).first()
+        )
+        attrs[self.username_field] = matched_user.email if matched_user else raw_email
         data = super().validate(attrs)
         data['user'] = UserSerializer(self.user).data
         return data
@@ -113,9 +119,13 @@ class LoginView(TokenObtainPairView):
         return failed_attempts >= self.MAX_FAILED_ATTEMPTS
 
     def post(self, request, *args, **kwargs):
-        email = request.data.get('email', '').strip().lower()
+        raw_email = request.data.get('email')
+        email = User.objects.normalize_email(raw_email) if isinstance(raw_email, str) else ''
         ip = get_client_ip(request)
-        user_obj = User.objects.filter(email=email).first()
+        user_obj = (
+            User.objects.filter(email=email).first()
+            or User.objects.filter(email__iexact=email).first()
+        )
 
         if self.is_account_locked(email):
             return Response(
